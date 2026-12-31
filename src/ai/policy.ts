@@ -2,6 +2,7 @@ import type { InterviewMode } from "../domain/types";
 import type { Scenario } from "../scenarios/types";
 import type { Architecture } from "../domain/types";
 import type { TestOutcome } from "../grading/evaluate";
+import { resultIsStale } from "../grading/result-identity";
 import { INTERVIEW_SAFE_REPLY } from "./interview-guard";
 
 export type CompanionCapability =
@@ -40,6 +41,7 @@ export interface CompanionContext {
     testId: string;
     name: string;
     passed: boolean;
+    stale: boolean;
     throughput: number;
     p95Ms: number;
     errorRate: number;
@@ -145,6 +147,8 @@ export function buildCompanionContext(input: {
   architecture: Architecture;
   recentDecisions: string[];
   results: TestOutcome[];
+  seed?: number;
+  stateGeneration?: number;
 }): CompanionContext {
   const mode = effectiveCompanionMode(input.mode, input.reviewUnlocked);
   const interview = mode === "interview";
@@ -189,6 +193,13 @@ export function buildCompanionContext(input: {
         testId: result.testId,
         name: result.name,
         passed: result.passed,
+        stale: resultIsStale(result, {
+          scenarioId: input.scenario?.id ?? null,
+          seed: input.seed ?? result.seed ?? 0,
+          architecture: input.architecture,
+          stateGeneration: input.stateGeneration ?? result.stateGeneration ?? 0,
+          scenario: input.scenario,
+        }),
         throughput: result.simulation.throughput,
         p95Ms: result.simulation.p95Ms,
         errorRate: result.simulation.errorRate,

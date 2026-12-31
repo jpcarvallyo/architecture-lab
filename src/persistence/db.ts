@@ -26,6 +26,8 @@ export interface AttemptRecord {
   abandonedAt?: string | null;
   forkedFromAttemptId?: string | null;
   assistance?: "independent" | "assisted";
+  stateGeneration?: number;
+  consumedAuthorizationIds?: string[];
 }
 
 interface LabDb extends DBSchema {

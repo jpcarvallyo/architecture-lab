@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { applyCommand } from "../domain/commands";
 import { CATALOG, isComponentType } from "../domain/catalog";
 import type { Architecture, ArchitectureCommand, ComponentType } from "../domain/types";
@@ -12,27 +11,9 @@ import {
   simulationEvidenceReply,
 } from "./policy";
 import type { TestOutcome } from "../grading/evaluate";
+import { architectureToolSchema } from "./tools";
 
-export const assistantToolSchema = z.discriminatedUnion("name", [
-  z.object({ name: z.literal("inspect_architecture"), args: z.object({}).strict() }),
-  z.object({ name: z.literal("inspect_requirements"), args: z.object({}).strict() }),
-  z.object({
-    name: z.literal("add_component"),
-    args: z.object({ componentType: z.string(), label: z.string().optional() }).strict(),
-  }),
-  z.object({
-    name: z.literal("update_component"),
-    args: z.object({ nodeId: z.string(), replicas: z.number().optional(), label: z.string().optional() }).strict(),
-  }),
-  z.object({ name: z.literal("remove_component"), args: z.object({ nodeId: z.string() }).strict() }),
-  z.object({
-    name: z.literal("connect_components"),
-    args: z.object({ sourceId: z.string(), targetId: z.string(), kind: z.enum(["sync", "async"]).optional() }).strict(),
-  }),
-  z.object({ name: z.literal("disconnect_components"), args: z.object({ edgeId: z.string() }).strict() }),
-  z.object({ name: z.literal("inspect_component"), args: z.object({ nodeId: z.string() }).strict() }),
-  z.object({ name: z.literal("list_supported_components"), args: z.object({}).strict() }),
-]);
+export const assistantToolSchema = architectureToolSchema;
 
 export interface AssistantTurn {
   reply: string;

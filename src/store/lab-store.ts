@@ -4,6 +4,7 @@ import { applyCommand } from "../domain/commands";
 import { createNode, emptyArchitecture } from "../domain/architecture";
 import type { Architecture, ArchitectureCommand, InterviewMode } from "../domain/types";
 import { runOfflineAssistant } from "../ai/assistant";
+import { createCandidateAuthorization, planCandidateMutation } from "../ai/authorization";
 import { requestModelReply } from "../ai/companion-client";
 import { sanitizeInterviewReply } from "../ai/interview-guard";
 import {
@@ -15,9 +16,21 @@ import {
   requestsAssistance,
   simulationEvidenceReply,
 } from "../ai/policy";
+import {
+  executeToolBatch,
+  type RequestBinding,
+  type ToolSession,
+} from "../ai/tool-executor";
 import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
-import { evaluateScenarioTest, type TestOutcome } from "../grading/evaluate";
+import { type TestOutcome } from "../grading/evaluate";
+import {
+  bindTestOutcome,
+  evaluateBoundTest,
+  findScenarioTest,
+  resultIsStale,
+  selectPublicResultsForGrade,
+} from "../grading/result-identity";
 import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
 import { getScenario } from "../scenarios/catalog";
@@ -81,6 +94,12 @@ interface LabState {
   forkedFromAttemptId: string | null;
   modelOptIn: boolean;
   tutorStep: number;
+  stateGeneration: number;
+  requestEpoch: number;
+  activeRequestId: string | null;
+  cancelledRequestIds: string[];
+  consumedAuthorizationIds: string[];
+  assistantPending: boolean;
   setView: (view: LabView) => void;
   setTheme: (theme: "dark" | "light") => void;
   setMode: (mode: InterviewMode) => void;
@@ -100,6 +119,7 @@ interface LabState {
   beginConnect: (id: string | null) => void;
   runTest: (testId: string) => void;
   askAssistant: (message: string) => Promise<void>;
+  cancelActiveRequest: () => void;
   setJustificationField: (key: keyof Justification, value: string) => void;
   submit: () => Promise<void>;
   revealHint: () => void;
@@ -143,6 +163,58 @@ function captureAttempt(state: LabState, abandonedAt: string | null = null): Att
     abandonedAt,
     forkedFromAttemptId: state.forkedFromAttemptId,
     assistance: state.assistance,
+    stateGeneration: state.stateGeneration,
+    consumedAuthorizationIds: state.consumedAuthorizationIds,
+  };
+}
+
+function toolSessionOf(state: LabState): ToolSession {
+  return {
+    attemptId: state.attemptId,
+    mode: state.mode,
+    interviewLocked: state.interviewLocked,
+    reviewUnlocked: state.reviewUnlocked,
+    stateGeneration: state.stateGeneration,
+    requestEpoch: state.requestEpoch,
+    activeRequestId: state.activeRequestId,
+    architecture: state.architecture,
+    past: state.past,
+    future: state.future,
+    scenario: scenarioOf(state.scenarioId),
+    seed: state.seed,
+    results: state.results,
+    activity: state.activity,
+    userMutations: state.userMutations,
+    assistantMutations: state.assistantMutations,
+    consumedAuthorizationIds: state.consumedAuthorizationIds,
+    pendingProposal: null,
+  };
+}
+
+function bindingOf(state: LabState, requestId: string): RequestBinding {
+  return {
+    attemptId: state.attemptId,
+    mode: state.mode,
+    interviewLocked: state.interviewLocked,
+    reviewUnlocked: state.reviewUnlocked,
+    stateGeneration: state.stateGeneration,
+    requestId,
+    cancelled: state.cancelledRequestIds.includes(requestId),
+    requestEpoch: state.requestEpoch,
+  };
+}
+
+function applyToolSession(session: ToolSession): Partial<LabState> {
+  return {
+    architecture: session.architecture,
+    past: session.past,
+    future: session.future,
+    stateGeneration: session.stateGeneration,
+    results: session.results,
+    activity: session.activity,
+    userMutations: session.userMutations,
+    assistantMutations: session.assistantMutations,
+    consumedAuthorizationIds: session.consumedAuthorizationIds,
   };
 }
 
@@ -226,6 +298,12 @@ export const useLabStore = create<LabState>((set, get) => ({
   forkedFromAttemptId: null,
   modelOptIn: false,
   tutorStep: 0,
+  stateGeneration: 0,
+  requestEpoch: 0,
+  activeRequestId: null,
+  cancelledRequestIds: [],
+  consumedAuthorizationIds: [],
+  assistantPending: false,
   setView: (view) => set({ view }),
   setTheme: (theme) => set({ theme }),
   setMode: (mode) => {
@@ -275,6 +353,12 @@ export const useLabStore = create<LabState>((set, get) => ({
         assistance: fresh.assistance ?? (fresh.mode === "interview" ? "independent" : "assisted"),
         forkedFromAttemptId: fresh.forkedFromAttemptId ?? null,
         tutorStep: 0,
+        stateGeneration: fresh.stateGeneration ?? 0,
+        requestEpoch: get().requestEpoch + 1,
+        activeRequestId: null,
+        cancelledRequestIds: [],
+        consumedAuthorizationIds: fresh.consumedAuthorizationIds ?? [],
+        assistantPending: false,
       });
       return;
     }
@@ -303,6 +387,12 @@ export const useLabStore = create<LabState>((set, get) => ({
       assistance: mode === "interview" ? "independent" : "assisted",
       forkedFromAttemptId: null,
       tutorStep: 0,
+      stateGeneration: 0,
+      requestEpoch: get().requestEpoch + 1,
+      activeRequestId: null,
+      cancelledRequestIds: [],
+      consumedAuthorizationIds: [],
+      assistantPending: false,
     });
     await get().persist();
   },
@@ -326,6 +416,12 @@ export const useLabStore = create<LabState>((set, get) => ({
       assistance: "assisted",
       forkedFromAttemptId: null,
       tutorStep: 0,
+      stateGeneration: 0,
+      requestEpoch: get().requestEpoch + 1,
+      activeRequestId: null,
+      cancelledRequestIds: [],
+      consumedAuthorizationIds: [],
+      assistantPending: false,
     }),
   restoreSession: async () => {
     await flushPersistence();
@@ -358,6 +454,12 @@ export const useLabStore = create<LabState>((set, get) => ({
       tutorStep: 0,
       assistance: open.assistance ?? (open.mode === "interview" ? "independent" : "assisted"),
       forkedFromAttemptId: open.forkedFromAttemptId ?? null,
+      stateGeneration: open.stateGeneration ?? 0,
+      requestEpoch: get().requestEpoch + 1,
+      activeRequestId: null,
+      cancelledRequestIds: [],
+      consumedAuthorizationIds: open.consumedAuthorizationIds ?? [],
+      assistantPending: false,
     });
   },
   abandonToTutor: async () => {
@@ -380,6 +482,12 @@ export const useLabStore = create<LabState>((set, get) => ({
       userMutations: 0,
       assistantMutations: 0,
       tutorStep: 0,
+      stateGeneration: 0,
+      requestEpoch: state.requestEpoch + 1,
+      activeRequestId: null,
+      cancelledRequestIds: [],
+      consumedAuthorizationIds: [],
+      assistantPending: false,
     });
     const tutorPersist = get().persist();
     if (abandoned) await enqueueAttemptWrite({ ...abandoned, interviewLocked: true });
@@ -395,6 +503,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       past: [...get().past, current],
       future: [],
       architecture: result.architecture,
+      stateGeneration: get().stateGeneration + 1,
       activity: nextActivity(get().activity, current, result.architecture, source === "assistant" ? "assistant" : "candidate", "mutation"),
       userMutations: get().userMutations + (source === "user" && !layoutOnly ? 1 : 0),
       assistantMutations: get().assistantMutations + (source === "assistant" ? 1 : 0),
@@ -411,6 +520,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       activity: nextActivity(get().activity, get().architecture, previous, "candidate", "undo"),
       past: get().past.slice(0, -1),
       future: [get().architecture, ...get().future],
+      stateGeneration: get().stateGeneration + 1,
     });
     void get().persist();
   },
@@ -422,6 +532,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       activity: nextActivity(get().activity, get().architecture, next, "candidate", "redo"),
       future: get().future.slice(1),
       past: [...get().past, get().architecture],
+      stateGeneration: get().stateGeneration + 1,
     });
     void get().persist();
   },
@@ -433,8 +544,8 @@ export const useLabStore = create<LabState>((set, get) => ({
     if (!scenario) return;
     const test = [...scenario.publicTests, ...scenario.hiddenTests].find((item) => item.id === testId);
     if (!test) return;
-    if (test.visibility === "hidden" && !get().report) return;
-    const outcome = evaluateScenarioTest(scenario, get().architecture, test, get().seed);
+    if (test.visibility === "hidden" && !get().reviewUnlocked) return;
+    const outcome = evaluateBoundTest(scenario, get().architecture, test, get().seed, get().stateGeneration);
     set({
       previousResults: get().results,
       results: [...get().results.filter((result) => result.testId !== testId), outcome],
@@ -444,20 +555,63 @@ export const useLabStore = create<LabState>((set, get) => ({
   },
   askAssistant: async (message) => {
     const state = get();
+    const requestId = createId("req");
     const origin = {
       attemptId: state.attemptId,
       mode: state.mode,
       interviewLocked: state.interviewLocked,
       reviewUnlocked: state.reviewUnlocked,
+      requestEpoch: state.requestEpoch,
     };
+    set({ activeRequestId: requestId, assistantPending: true });
     const scenario = scenarioOf(state.scenarioId);
     const interviewLocked = state.interviewLocked && !state.reviewUnlocked;
+    const finish = (reply: string) => {
+      const latest = get();
+      if (!sessionMatches(latest, origin) || latest.requestEpoch !== origin.requestEpoch) return;
+      if (latest.cancelledRequestIds.includes(requestId)) return;
+      const stillLocked = latest.interviewLocked && !latest.reviewUnlocked;
+      const safeReply = stillLocked ? sanitizeInterviewReply(reply, interviewAssistanceReply(scenarioOf(latest.scenarioId))) : reply;
+      const tutorHelp = !stillLocked && (requestsAssistance(message) || /hint|explain|why|stuck/i.test(message));
+      set({
+        conversation: [...latest.conversation, { role: "user", text: message }, { role: "assistant", text: safeReply }],
+        tutorStep: tutorHelp ? latest.tutorStep + 1 : latest.tutorStep,
+        assistantPending: latest.activeRequestId === requestId ? false : latest.assistantPending,
+        activeRequestId: latest.activeRequestId === requestId ? null : latest.activeRequestId,
+      });
+      void get().persist();
+    };
+
     if (isSimulationRequest(message)) {
-      const test = matchPublicTest(scenario, message) ?? (scenario && /public|peak|normal|failure/i.test(message) ? scenario.publicTests[0] : null);
-      if (test) get().runTest(test.id);
-      if (!sessionMatches(get(), origin)) return;
+      const namedHidden = scenario?.hiddenTests.find((test) => message.toLowerCase().includes(test.name.toLowerCase()) || message.toLowerCase().includes(test.id));
+      const test = namedHidden ? null : (matchPublicTest(scenario, message) ?? (scenario && /public|peak|normal|failure/i.test(message) ? scenario.publicTests[0] : null));
+      if (test && state.attemptId) {
+        const current = get();
+        const authorization = createCandidateAuthorization({
+          attemptId: current.attemptId!,
+          stateGeneration: current.stateGeneration,
+          source: "candidate-command",
+          mode: current.mode,
+          operations: [{ tool: "run_simulation", targets: [], parameters: { testId: test.id } }],
+        });
+        const executed = executeToolBatch(toolSessionOf(current), {
+          caller: "offline",
+          binding: bindingOf(current, requestId),
+          authorization,
+          calls: [{ name: "run_simulation", args: { testId: test.id } }],
+          activeRequestId: requestId,
+        });
+        if (executed.ok) {
+          set({
+            ...applyToolSession(executed.session),
+            previousResults: current.results,
+            activeResultId: test.id,
+          });
+        }
+      }
+      if (!sessionMatches(get(), origin) || get().requestEpoch !== origin.requestEpoch) return;
       const latest = get().results.find((result) => result.testId === test?.id) ?? null;
-      const reply = simulationEvidenceReply(
+      finish(simulationEvidenceReply(
         latest
           ? {
               name: latest.name,
@@ -468,14 +622,51 @@ export const useLabStore = create<LabState>((set, get) => ({
               failedChecks: latest.checks.filter((check) => !check.passed).map((check) => check.label),
             }
           : null,
-      );
-      set({ conversation: [...get().conversation, { role: "user", text: message }, { role: "assistant", text: reply }] });
-      void get().persist();
+      ));
       return;
     }
+
+    const planned = planCandidateMutation(message, state.architecture, state.mode);
+    if (planned.kind === "clarify") {
+      finish(planned.reply);
+      return;
+    }
+    if (planned.kind === "mutate" && state.attemptId) {
+      const current = get();
+      const authorization = createCandidateAuthorization({
+        attemptId: current.attemptId!,
+        stateGeneration: current.stateGeneration,
+        source: "candidate-command",
+        mode: current.mode,
+        operations: planned.operations,
+      });
+      const executed = executeToolBatch(toolSessionOf(current), {
+        caller: "offline",
+        binding: bindingOf(current, requestId),
+        authorization,
+        calls: planned.calls,
+        activeRequestId: requestId,
+      });
+      if (executed.ok) {
+        set(applyToolSession(executed.session));
+        finish(planned.reply);
+      } else {
+        finish(executed.error);
+      }
+      return;
+    }
+
+    const identity = {
+      scenarioId: state.scenarioId,
+      seed: state.seed,
+      architecture: state.architecture,
+      stateGeneration: state.stateGeneration,
+      scenario,
+    };
+    const currentResults = state.results.filter((result) => !resultIsStale(result, identity));
     const reviewResults = state.reviewUnlocked && state.report
-      ? [...state.results, ...state.report.hiddenResults.filter((result) => !state.results.some((item) => item.testId === result.testId))]
-      : state.results;
+      ? [...currentResults, ...state.report.hiddenResults.filter((result) => !currentResults.some((item) => item.testId === result.testId) && !resultIsStale(result, identity))]
+      : currentResults;
     const offline = runOfflineAssistant({
       message,
       architecture: state.architecture,
@@ -485,25 +676,9 @@ export const useLabStore = create<LabState>((set, get) => ({
       tutorStep: state.tutorStep,
       results: reviewResults,
     });
-    const commandHandled = offline.mutations > 0 || /^(add|connect|remove|set|increase)\b/i.test(message.trim()) || /requirements|inspect architecture|list .*components/i.test(message);
+    const commandHandled = /^(add|connect|remove|set|increase)\b/i.test(message.trim()) || /requirements|inspect architecture|list .*components/i.test(message);
     const interviewAdvice = interviewLocked && (requestsAssistance(message) || interviewMustNotAdvise(message));
     let reply = offline.reply;
-    const changed = offline.architecture.revision !== state.architecture.revision;
-    if (changed) {
-      const current = get();
-      if (sessionMatches(current, origin) && current.architecture.revision === state.architecture.revision) {
-        set({
-          architecture: offline.architecture,
-          activity: nextActivity(current.activity, state.architecture, offline.architecture, "assistant", "mutation"),
-          past: [...current.past, state.architecture],
-          assistantMutations: current.assistantMutations + offline.mutations,
-          future: [],
-        });
-        void get().persist();
-      } else if (sessionMatches(current, origin)) {
-        reply = "The architecture changed before that edit could be applied. I left the current graph in place.";
-      }
-    }
     if (!commandHandled && !interviewAdvice && state.modelOptIn) {
       const modeled = await requestModelReply({
         message,
@@ -515,44 +690,63 @@ export const useLabStore = create<LabState>((set, get) => ({
           architecture: state.architecture,
           recentDecisions: state.conversation.filter((turn) => turn.role === "user").map((turn) => turn.text),
           results: reviewResults,
+          seed: state.seed,
+          stateGeneration: state.stateGeneration,
         }),
       });
-      if (!sessionMatches(get(), origin)) return;
+      if (!sessionMatches(get(), origin) || get().requestEpoch !== origin.requestEpoch) return;
+      if (get().cancelledRequestIds.includes(requestId)) return;
       if (modeled) reply = modeled;
     }
-    if (!sessionMatches(get(), origin)) return;
-    const latest = get();
-    const stillLocked = latest.interviewLocked && !latest.reviewUnlocked;
-    if (stillLocked) reply = sanitizeInterviewReply(reply, interviewAssistanceReply(scenarioOf(latest.scenarioId)));
-    const tutorHelp = !stillLocked && (requestsAssistance(message) || /hint|explain|why|stuck/i.test(message));
+    finish(reply);
+  },
+  cancelActiveRequest: () => {
+    const requestId = get().activeRequestId;
+    if (!requestId) return;
     set({
-      conversation: [...latest.conversation, { role: "user", text: message }, { role: "assistant", text: reply }],
-      tutorStep: tutorHelp ? latest.tutorStep + 1 : latest.tutorStep,
+      cancelledRequestIds: [...get().cancelledRequestIds, requestId],
+      activeRequestId: null,
+      assistantPending: false,
     });
-    void get().persist();
   },
   setJustificationField: (key, value) => set({ justification: { ...get().justification, [key]: value } }),
   submit: async () => {
     const scenario = scenarioOf(get().scenarioId);
     if (!scenario) return;
-    const publicResults = scenario.publicTests.map((test) => {
-      const existing = get().results.find((result) => result.testId === test.id);
-      return existing ?? evaluateScenarioTest(scenario, get().architecture, test, get().seed);
-    });
+    const state = get();
+    const publicResults = selectPublicResultsForGrade({
+      scenarioId: scenario.id,
+      seed: state.seed,
+      architecture: state.architecture,
+      stateGeneration: state.stateGeneration,
+      scenario,
+    }, scenario, state.results);
     const report = gradeAttempt({
       scenario,
-      architecture: get().architecture,
-      justification: get().justification,
+      architecture: state.architecture,
+      justification: state.justification,
       publicResults,
-      userMutations: get().userMutations,
-      assistantMutations: get().assistantMutations,
-      seed: get().seed,
-      assistance: get().assistance,
-      mode: get().mode,
+      userMutations: state.userMutations,
+      assistantMutations: state.assistantMutations,
+      seed: state.seed,
+      assistance: state.assistance,
+      mode: state.mode,
+    });
+    const hiddenResults = report.hiddenResults.map((result) => {
+      const test = findScenarioTest(scenario, result.testId);
+      return test
+        ? bindTestOutcome(result, {
+            scenario,
+            test,
+            architecture: state.architecture,
+            seed: state.seed,
+            stateGeneration: state.stateGeneration,
+          })
+        : result;
     });
     set({
-      report,
-      results: [...publicResults, ...report.hiddenResults],
+      report: { ...report, hiddenResults },
+      results: [...publicResults, ...hiddenResults],
       view: "report",
       reviewUnlocked: true,
       interviewLocked: false,

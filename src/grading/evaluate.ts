@@ -21,6 +21,13 @@ export interface TestOutcome {
   passed: boolean;
   simulation: SimulationResult;
   checks: CheckOutcome[];
+  resultId?: string;
+  scenarioId?: string;
+  testConfigId?: string;
+  seed?: number;
+  snapshotHash?: string;
+  revision?: number;
+  stateGeneration?: number;
 }
 
 function metricValue(simulation: SimulationResult, metric: MetricCheck["metric"]): number {

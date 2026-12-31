@@ -309,6 +309,30 @@ test("canvas edits write a what-changed note and a temporary node mark", async (
   await expect(page.getByTestId("suggested-prompts")).not.toContainText("recommend");
 });
 
+test("a public result is marked stale after the architecture changes", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("start-document-processing").click();
+  await add(page, "client");
+  await add(page, "api-gateway");
+  await add(page, "message-queue");
+  await add(page, "worker");
+  await add(page, "postgres");
+  await connect(page, "Client", "API gateway");
+  await connect(page, "API gateway", "Message queue");
+  await connect(page, "Message queue", "Background worker");
+  await connect(page, "Background worker", "PostgreSQL");
+  await page.getByTestId("run-dp-normal").click();
+  await expect(page.getByTestId("test-outcome")).toContainText("Normal load");
+  await expect(page.getByTestId("result-stale")).toHaveCount(0);
+  await page.getByTestId("node-Message queue").click();
+  await page.getByTestId("remove-component").click();
+  await expect(page.getByTestId("result-stale")).toBeVisible();
+});
+
 test("campaign workflow failure is visible before protections are added", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {

@@ -8,6 +8,7 @@ import { catalogEntry } from "../domain/catalog";
 import type { ComponentConfig } from "../domain/types";
 import { suggestedPrompts } from "../domain/activity";
 import { getScenario } from "../scenarios/catalog";
+import { resultIsStale } from "../grading/result-identity";
 import { useLabStore } from "../store/lab-store";
 import { CanvasPanel } from "./CanvasPanel";
 import { clampLayout, DEFAULT_LAYOUT, loadLayout, saveLayout, type PaneLayout } from "./pane-layout";
@@ -49,6 +50,15 @@ export function Workspace() {
   const selectedEdge = store.architecture.edges.find((edge) => edge.id === store.selectedEdgeId) ?? null;
   const active = store.results.find((result) => result.testId === store.activeResultId) ?? store.results.at(-1);
   const previous = store.previousResults.find((result) => result.testId === active?.testId);
+  const activeStale = active
+    ? resultIsStale(active, {
+        scenarioId: store.scenarioId,
+        seed: store.seed,
+        architecture: store.architecture,
+        stateGeneration: store.stateGeneration,
+        scenario: scenario ?? null,
+      })
+    : false;
 
   const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
   const collapsed = store.collapsed;
@@ -254,6 +264,9 @@ export function Workspace() {
                 >
                   <Input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Ask about this design" data-testid="assistant-input" />
                   <Button type="submit">Send</Button>
+                  {store.assistantPending && (
+                    <Button type="button" variant="outline" data-testid="cancel-assistant" onClick={() => store.cancelActiveRequest()}>Cancel</Button>
+                  )}
                 </form>
               </div>
             </SectionFrame>
@@ -293,6 +306,7 @@ export function Workspace() {
               {active && (
                 <div className="mt-3 space-y-3 text-sm">
                   <p className={`text-sm font-medium ${active.passed ? "text-emerald-500" : "text-red-400"}`} data-testid="test-outcome">{active.passed ? "Passed" : "Failed"}: {active.name}</p>
+                  {activeStale && <p className="text-xs font-medium text-amber-500" data-testid="result-stale">Stale: this result belongs to an earlier architecture snapshot.</p>}
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <p className="rounded-lg bg-muted/70 px-2 py-1.5">Throughput {active.simulation.throughput}/s</p>
                     <p className="rounded-lg bg-muted/70 px-2 py-1.5">p95 {active.simulation.p95Ms} ms</p>
