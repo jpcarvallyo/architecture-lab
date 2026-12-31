@@ -25,7 +25,7 @@ No cloud account, database server, or LLM API key is required. The implementatio
 ## What is included
 
 - Scenario dashboard with guided, interview, sandbox, and failure-drill modes
-- Typed component catalog and React Flow canvas
+- Typed component catalog and React Flow canvas. Drag a right handle onto a left handle, or use Connect. Components that cannot talk to each other are rejected.
 - Deterministic simulation for capacity, queues, caches, databases, agent constraints, and browser render work
 - Three complete scenarios: campaign generation, multi-agent monitoring, and document processing
 - Local IndexedDB persistence, undo/redo, and a practice assessment

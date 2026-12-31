@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { cloneArchitecture, createNode, findNode } from "./architecture";
 import { catalogEntry, isComponentType } from "./catalog";
+import { connectionError } from "./connections";
 import { createId } from "./ids";
 import type {
   Architecture,
@@ -172,10 +173,14 @@ export function applyCommand(current: Architecture, raw: ArchitectureCommand): C
       return { ok: true, architecture: bump(architecture) };
     }
     case "connect_components": {
-      if (!findNode(architecture, command.sourceId) || !findNode(architecture, command.targetId)) {
+      const source = findNode(architecture, command.sourceId);
+      const target = findNode(architecture, command.targetId);
+      if (!source || !target) {
         return fail(current, "Both components must exist");
       }
       if (command.sourceId === command.targetId) return fail(current, "A component cannot connect to itself");
+      const blocked = connectionError(source, target);
+      if (blocked) return fail(current, blocked);
       const duplicate = architecture.edges.some(
         (edge) => edge.source === command.sourceId && edge.target === command.targetId,
       );

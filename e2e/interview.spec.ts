@@ -67,6 +67,59 @@ test("document processing interview loop survives reload", async ({ page }) => {
   await expect(page.getByText("Completed")).toBeVisible();
 });
 
+test("handles connect compatible components and reject a client-to-database edge", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("start-document-processing").click();
+  await add(page, "client");
+  await add(page, "api-gateway");
+  await add(page, "postgres");
+  await page.waitForTimeout(450);
+
+  const source = page.getByTestId("handle-source-Client");
+  const target = page.getByTestId("handle-target-API gateway");
+  const sourceBox = await source.boundingBox();
+  const targetBox = await target.boundingBox();
+  if (!sourceBox || !targetBox) throw new Error("handles missing");
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+
+  const attached = await page.evaluate(() => {
+    const canvas = document.querySelector("[data-testid='architecture-canvas']")!.getBoundingClientRect();
+    const style = document.querySelector(".react-flow__viewport")!.getAttribute("style") ?? "";
+    const match = style.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/);
+    if (!match) throw new Error("viewport transform missing");
+    const tx = Number(match[1]);
+    const ty = Number(match[2]);
+    const scale = Number(match[3]);
+    const toFlow = (x: number, y: number) => ({ x: (x - canvas.x - tx) / scale, y: (y - canvas.y - ty) / scale });
+    const handleCenter = (testId: string) => {
+      const rect = document.querySelector(`[data-testid='${testId}']`)!.getBoundingClientRect();
+      return toFlow(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    };
+    const path = document.querySelector(".react-flow__edge-path")!.getAttribute("d") ?? "";
+    const numbers = [...path.matchAll(/-?\d+(?:\.\d+)?/g)].map((item) => Number(item[0]));
+    const start = handleCenter("handle-source-Client");
+    const end = handleCenter("handle-target-API gateway");
+    return {
+      startGap: Math.hypot(numbers[0]! - start.x, numbers[1]! - start.y),
+      endGap: Math.hypot(numbers[numbers.length - 2]! - end.x, numbers[numbers.length - 1]! - end.y),
+    };
+  });
+  expect(attached.startGap).toBeLessThan(8);
+  expect(attached.endGap).toBeLessThan(8);
+
+  await connect(page, "Client", "PostgreSQL");
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(page.getByTestId("connect-notice")).toContainText("Client cannot connect to PostgreSQL");
+});
+
 test("campaign workflow failure is visible before protections are added", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {

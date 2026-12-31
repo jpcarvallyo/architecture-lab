@@ -24,7 +24,7 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
       className={`min-w-44 rounded-md border bg-card px-3 py-2 text-left shadow-sm ${HEALTH_CLASS[data.health]} ${selected ? "ring-2 ring-primary" : ""}`}
       data-testid={`node-${data.label}`}
     >
-      <Handle type="target" position={Position.Left} />
+      <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
       <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{data.componentType}</div>
       <div className="text-sm font-medium text-card-foreground">{data.label}</div>
       <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-muted-foreground">
@@ -32,7 +32,7 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
           <li key={metric}>{metric}</li>
         ))}
       </ul>
-      <Handle type="source" position={Position.Right} />
+      <Handle type="source" position={Position.Right} data-testid={`handle-source-${data.label}`} />
     </div>
   );
 }

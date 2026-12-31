@@ -1,19 +1,31 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Background,
   Controls,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  type Connection,
   type Edge,
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
+import { connectionError } from "../domain/connections";
 import { useLabStore } from "../store/lab-store";
 import { LabNode, type LabFlowNode } from "./LabNode";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
+
+function pairError(sourceId: string | null | undefined, targetId: string | null | undefined): string | null {
+  if (!sourceId || !targetId) return "Drop the connection on another component";
+  const nodes = useLabStore.getState().architecture.nodes;
+  const source = nodes.find((node) => node.id === sourceId);
+  const target = nodes.find((node) => node.id === targetId);
+  if (!source || !target) return "Both components must exist";
+  if (source.id === target.id) return "A component cannot connect to itself";
+  return connectionError(source, target);
+}
 
 function CanvasInner() {
   const architecture = useLabStore((state) => state.architecture);
@@ -26,6 +38,7 @@ function CanvasInner() {
   const beginConnect = useLabStore((state) => state.beginConnect);
   const dispatch = useLabStore((state) => state.dispatch);
   const { fitView } = useReactFlow();
+  const [notice, setNotice] = useState<string | null>(null);
   const nodeCount = architecture.nodes.length;
   const edgeCount = architecture.edges.length;
 
@@ -80,6 +93,21 @@ function CanvasInner() {
     [architecture.edges, active],
   );
 
+  const connectPair = (sourceId: string, targetId: string) => {
+    const blocked = pairError(sourceId, targetId);
+    if (blocked) {
+      setNotice(blocked);
+      return;
+    }
+    const error = dispatch({ type: "connect_components", sourceId, targetId });
+    setNotice(error);
+  };
+
+  const onConnect = (connection: Connection) => {
+    if (!connection.source || !connection.target) return;
+    connectPair(connection.source, connection.target);
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 border-b border-border px-2 py-1">
@@ -94,7 +122,9 @@ function CanvasInner() {
         <Button size="sm" variant="outline" data-testid="fit-canvas" onClick={() => fitView({ padding: 0.2 })}>
           Fit
         </Button>
-        <span className="text-xs text-muted-foreground">Solid edges are synchronous. Dashed edges cross a boundary. Blue edges are asynchronous.</span>
+        <span className="text-xs text-muted-foreground" data-testid="connect-notice">
+          {notice ?? "Drag from a right handle to a left handle. Solid edges are synchronous. Dashed edges cross a boundary. Blue edges are asynchronous."}
+        </span>
       </div>
       <div className="min-h-0 flex-1" data-testid="architecture-canvas">
         <ReactFlow
@@ -102,9 +132,18 @@ function CanvasInner() {
           edges={edges}
           nodeTypes={nodeTypes}
           fitView
+          nodesConnectable
+          connectionRadius={28}
+          onConnect={onConnect}
+          isValidConnection={(connection) => pairError(connection.source, connection.target) === null}
+          onConnectEnd={(_, state) => {
+            if (state.isValid === false && state.toNode) {
+              setNotice(pairError(state.fromNode?.id, state.toNode.id) ?? "Those components cannot connect");
+            }
+          }}
           onNodeClick={(_, node) => {
             if (connectFromId && connectFromId !== node.id) {
-              dispatch({ type: "connect_components", sourceId: connectFromId, targetId: node.id });
+              connectPair(connectFromId, node.id);
               beginConnect(null);
               return;
             }
