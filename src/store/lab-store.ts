@@ -4,15 +4,13 @@ import { applyCommand } from "../domain/commands";
 import { createNode, emptyArchitecture } from "../domain/architecture";
 import type { Architecture, ArchitectureCommand, InterviewMode } from "../domain/types";
 import { runOfflineAssistant } from "../ai/assistant";
-import { createCandidateAuthorization, planCandidateMutation } from "../ai/authorization";
+import { createCandidateAuthorization, planCandidateMutation, planCandidateSimulation } from "../ai/authorization";
 import { requestModelReply } from "../ai/companion-client";
 import { sanitizeInterviewReply } from "../ai/interview-guard";
 import {
   buildCompanionContext,
   interviewAssistanceReply,
   interviewMustNotAdvise,
-  isSimulationRequest,
-  matchPublicTest,
   requestsAssistance,
   simulationEvidenceReply,
 } from "../ai/policy";
@@ -177,6 +175,7 @@ function toolSessionOf(state: LabState): ToolSession {
     stateGeneration: state.stateGeneration,
     requestEpoch: state.requestEpoch,
     activeRequestId: state.activeRequestId,
+    cancelledRequestIds: state.cancelledRequestIds,
     architecture: state.architecture,
     past: state.past,
     future: state.future,
@@ -582,9 +581,13 @@ export const useLabStore = create<LabState>((set, get) => ({
       void get().persist();
     };
 
-    if (isSimulationRequest(message)) {
-      const namedHidden = scenario?.hiddenTests.find((test) => message.toLowerCase().includes(test.name.toLowerCase()) || message.toLowerCase().includes(test.id));
-      const test = namedHidden ? null : (matchPublicTest(scenario, message) ?? (scenario && /public|peak|normal|failure/i.test(message) ? scenario.publicTests[0] : null));
+    const simulation = planCandidateSimulation(message, scenario);
+    if (simulation.kind === "clarify") {
+      finish(simulation.reply);
+      return;
+    }
+    if (simulation.kind === "run") {
+      const test = scenario?.publicTests.find((item) => item.id === simulation.testId) ?? null;
       if (test && state.attemptId) {
         const current = get();
         const authorization = createCandidateAuthorization({

@@ -53,15 +53,18 @@ function graph(nodes: ComponentType[], pairs: Array<[number, number]>): Architec
 function scenarioSession(mode: ToolSession["mode"] = "tutor"): ToolSession {
   const scenario = getScenario("document-processing");
   if (!scenario) throw new Error("missing scenario");
-  return createToolSession({
-    attemptId: "attempt-1",
-    mode,
-    interviewLocked: mode === "interview",
-    reviewUnlocked: false,
-    architecture: emptyArchitecture(),
-    scenario,
-    seed: 3,
-  });
+  return {
+    ...createToolSession({
+      attemptId: "attempt-1",
+      mode,
+      interviewLocked: mode === "interview",
+      reviewUnlocked: false,
+      architecture: emptyArchitecture(),
+      scenario,
+      seed: 3,
+    }),
+    activeRequestId: "req-1",
+  };
 }
 
 function envelope(session: ToolSession, operations: Parameters<typeof createCandidateAuthorization>[0]["operations"], source: "candidate-command" | "candidate-approval" = "candidate-command") {
@@ -99,6 +102,7 @@ describe("Phase 1 first-class authoring", () => {
     session = undoToolSession(session);
     expect(session.architecture.revision).toBe(0);
     expect(session.stateGeneration).toBe(generationAfterCommit + 1);
+    session = { ...session, activeRequestId: "req-stale" };
 
     const stale = executeToolBatch(session, {
       caller: "model",
@@ -116,6 +120,7 @@ describe("Phase 1 first-class authoring", () => {
     session = redoToolSession(session);
     expect(session.architecture.revision).toBe(revisionAfterCommit);
     expect(session.stateGeneration).toBe(generationAfterCommit + 2);
+    session = { ...session, activeRequestId: "req-redo" };
     const afterRedo = executeToolBatch(session, {
       caller: "model",
       binding: { ...binding(session, "req-redo"), stateGeneration: generationAfterCommit },
@@ -133,6 +138,7 @@ describe("Phase 1 first-class authoring", () => {
     let session = scenarioSession();
     const added = applyCommand(session.architecture, { type: "add_component", componentType: "client" });
     session = commitGraphChange(session, added.architecture, "candidate");
+    session = { ...session, activeRequestId: "req-pending" };
     const pending = binding(session, "req-pending");
     const authorization = envelope(session, [
       { tool: "add_component", targets: [], parameters: { componentType: "worker" } },
@@ -159,6 +165,7 @@ describe("Phase 1 first-class authoring", () => {
     expect(redone.ok).toBe(false);
     expect(redone.session.architecture.nodes.some((node) => node.type === "worker")).toBe(false);
 
+    session = { ...session, activeRequestId: "req-cancel" };
     const cancelled = executeToolBatch(session, {
       caller: "model",
       binding: { ...binding(session, "req-cancel"), cancelled: true },
@@ -174,7 +181,7 @@ describe("Phase 1 first-class authoring", () => {
   });
 
   it("rejects a request from a previous attempt and a restored-session request", () => {
-    let session = scenarioSession();
+    let session: ToolSession = { ...scenarioSession(), activeRequestId: "req-old" };
     const pending = binding(session, "req-old");
     const authorization = envelope(session, [
       { tool: "add_component", targets: [], parameters: { componentType: "worker" } },
@@ -190,7 +197,7 @@ describe("Phase 1 first-class authoring", () => {
     expect(previous.ok).toBe(false);
     expect(previous.session.architecture.nodes).toHaveLength(0);
 
-    session = scenarioSession();
+    session = { ...scenarioSession(), activeRequestId: "req-restore" };
     const live = binding(session, "req-restore");
     const liveAuth = envelope(session, [
       { tool: "add_component", targets: [], parameters: { componentType: "worker" } },
@@ -298,7 +305,7 @@ describe("Phase 1 first-class authoring", () => {
     expect(proposed.session.architecture.nodes).toHaveLength(0);
     expect(proposed.session.pendingProposal?.authorizationId).toBe(proposal.authorizationId);
 
-    const approved = executeToolBatch(proposed.session, {
+    const approved = executeToolBatch({ ...proposed.session, activeRequestId: "req-approve" }, {
       caller: "model",
       binding: binding(proposed.session, "req-approve"),
       authorization: createCandidateAuthorization({
@@ -314,6 +321,7 @@ describe("Phase 1 first-class authoring", () => {
 
     let edited = commitGraphChange(session, applyCommand(session.architecture, { type: "add_component", componentType: "client" }).architecture, "candidate");
     edited = { ...edited, pendingProposal: proposal };
+    edited = { ...edited, activeRequestId: "req-late" };
     const staleApproval = executeToolBatch(edited, {
       caller: "model",
       binding: binding(edited, "req-late"),
@@ -377,7 +385,7 @@ describe("Phase 1 first-class authoring", () => {
       activeRequestId: "req-1",
     });
     expect(first.ok).toBe(true);
-    const replay = executeToolBatch(first.session, {
+    const replay = executeToolBatch({ ...first.session, activeRequestId: "req-2" }, {
       caller: "model",
       binding: binding(first.session, "req-2"),
       authorization,
@@ -439,9 +447,9 @@ describe("Phase 1 first-class authoring", () => {
     expect(result.snapshotHash).toBe(architectureSnapshotHash(session.architecture));
     expect(result.stateGeneration).toBe(session.stateGeneration);
     expect(result.revision).toBe(session.architecture.revision);
-    expect(result.testConfigId).toBe(testConfigIdentity(session.scenario!.publicTests[0]!));
+    expect(result.testConfigId).toBe(testConfigIdentity(session.scenario!, session.scenario!.publicTests[0]!));
 
-    const hidden = executeToolBatch(session, {
+    const hidden = executeToolBatch({ ...session, activeRequestId: "req-hidden" }, {
       caller: "candidate",
       binding: binding(session, "req-hidden"),
       authorization: envelope(session, [
@@ -470,15 +478,18 @@ describe("Phase 1 first-class authoring", () => {
     if (!scaled.ok) throw new Error(scaled.error);
     architecture = scaled.architecture;
 
-    let session = createToolSession({
-      attemptId: "attempt-grade",
-      mode: "interview",
-      interviewLocked: true,
-      reviewUnlocked: false,
-      architecture,
-      scenario,
-      seed: 3,
-    });
+    let session: ToolSession = {
+      ...createToolSession({
+        attemptId: "attempt-grade",
+        mode: "interview",
+        interviewLocked: true,
+        reviewUnlocked: false,
+        architecture,
+        scenario,
+        seed: 3,
+      }),
+      activeRequestId: "req-run",
+    };
     const normal = scenario.publicTests.find((test) => test.id === "dp-normal");
     if (!normal) throw new Error("normal");
     const passed = executeToolBatch(session, {

@@ -39,6 +39,7 @@ export interface ToolSession {
   stateGeneration: number;
   requestEpoch: number;
   activeRequestId: string | null;
+  cancelledRequestIds: string[];
   architecture: Architecture;
   past: Architecture[];
   future: Architecture[];
@@ -83,6 +84,7 @@ export function createToolSession(input: {
     stateGeneration: input.stateGeneration ?? 0,
     requestEpoch: 0,
     activeRequestId: null,
+    cancelledRequestIds: [],
     architecture: input.architecture,
     past: [],
     future: [],
@@ -172,12 +174,15 @@ function reject(session: ToolSession, code: string, error: string): ToolBatchRes
 }
 
 function requestIsCurrent(session: ToolSession, input: ToolBatchInput): ToolBatchResult | null {
-  if (input.binding.cancelled) return reject(session, "cancelled", "The request was cancelled.");
-  if (input.binding.requestId !== input.activeRequestId) {
+  if (
+    !session.activeRequestId
+    || session.activeRequestId !== input.binding.requestId
+    || input.binding.requestId !== input.activeRequestId
+  ) {
     return reject(session, "stale-request", "The request is no longer active.");
   }
-  if (session.activeRequestId && session.activeRequestId !== input.binding.requestId) {
-    return reject(session, "stale-request", "The request is no longer active.");
+  if (input.binding.cancelled || session.cancelledRequestIds.includes(input.binding.requestId)) {
+    return reject(session, "cancelled", "The request was cancelled.");
   }
   if ((input.binding.requestEpoch ?? 0) !== session.requestEpoch) {
     return reject(session, "stale-request", "The session was restored before this request finished.");
@@ -304,6 +309,7 @@ function runSimulationCall(session: ToolSession, input: ToolBatchInput, testId: 
     if (
       authorization.attemptId !== session.attemptId
       || authorization.stateGeneration !== session.stateGeneration
+      || authorization.mode !== session.mode
       || !operationsMatch(authorization.operations, expected)
     ) {
       return reject(session, "unauthorized", "The simulation request does not match the candidate authorization.");

@@ -1,7 +1,8 @@
 import { CATALOG, isComponentType } from "../domain/catalog";
-import type { Architecture, ComponentType } from "../domain/types";
+import type { Architecture, ArchitectureNode, ComponentType } from "../domain/types";
 import type { InterviewMode } from "../domain/types";
 import { createId } from "../domain/ids";
+import type { Scenario } from "../scenarios/types";
 import type { MutationToolCall } from "./tools";
 
 export interface AuthorizationTarget {
@@ -26,6 +27,11 @@ export interface CandidateAuthorization {
 
 export type CandidatePlan =
   | { kind: "mutate"; operations: AuthorizedOperation[]; calls: MutationToolCall[]; reply: string }
+  | { kind: "clarify"; reply: string }
+  | { kind: "none" };
+
+export type SimulationPlan =
+  | { kind: "run"; testId: string }
   | { kind: "clarify"; reply: string }
   | { kind: "none" };
 
@@ -71,9 +77,26 @@ export function operationsMatch(expected: AuthorizedOperation[], actual: Authori
   });
 }
 
-function findByLabel(architecture: Architecture, text: string) {
-  const lower = text.toLowerCase();
-  return architecture.nodes.find((node) => lower.includes(node.label.toLowerCase()) || lower.includes(node.type));
+function uncertainIntent(message: string): boolean {
+  const text = message.trim();
+  return /[?]/.test(text)
+    || /^(should|can|could|would|may|is|are|do|does|did|will|what|why|how)\b/i.test(text)
+    || /\b(don't|do not|dont|never|not)\b/i.test(text);
+}
+
+function namedNodes(architecture: Architecture, phrase: string): ArchitectureNode[] {
+  const lower = phrase.trim().toLowerCase();
+  if (!lower) return [];
+  const byLabel = architecture.nodes.filter((node) => lower === node.label.toLowerCase() || lower.includes(node.label.toLowerCase()));
+  if (byLabel.length > 0) return byLabel;
+  return architecture.nodes.filter((node) => lower === node.type || lower.includes(node.type));
+}
+
+function resolveNamedNode(architecture: Architecture, phrase: string): ArchitectureNode | "ambiguous" | null {
+  const matches = namedNodes(architecture, phrase);
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) return "ambiguous";
+  return null;
 }
 
 function matchType(text: string): ComponentType | null {
@@ -90,9 +113,13 @@ function looksLikeMutation(message: string): boolean {
 
 export function planCandidateMutation(message: string, architecture: Architecture, mode: InterviewMode): CandidatePlan {
   const text = message.trim();
-  if (!looksLikeMutation(text) && !/^add /i.test(text)) return { kind: "none" };
+  const mutationLike = looksLikeMutation(text) || /^add /i.test(text) || /\b(replica|connect|remove|delete)\b/i.test(text);
+  if (!mutationLike) return { kind: "none" };
+  if (uncertainIntent(text)) {
+    return { kind: "clarify", reply: "That request is a question or a negation. Say the exact change if you want me to apply it." };
+  }
 
-  const addMatch = text.match(/add (?:a |an )?(.+?)(?: between| in front| before| after|$)/i);
+  const addMatch = text.match(/^add (?:a |an )?(.+?)(?: between| in front| before| after|$)/i);
   if (/^add /i.test(text) && addMatch) {
     const type = matchType(addMatch[1] ?? text);
     if (!type || !isComponentType(type)) {
@@ -101,9 +128,9 @@ export function planCandidateMutation(message: string, architecture: Architectur
     const calls: MutationToolCall[] = [{ name: "add_component", args: { componentType: type } }];
     const between = text.match(/between (.+?) and (.+)/i);
     if (between) {
-      const left = findByLabel(architecture, between[1] ?? "");
-      const right = findByLabel(architecture, between[2] ?? "");
-      if (!left || !right) {
+      const left = resolveNamedNode(architecture, between[1] ?? "");
+      const right = resolveNamedNode(architecture, between[2] ?? "");
+      if (!left || left === "ambiguous" || !right || right === "ambiguous") {
         return { kind: "clarify", reply: "Name both existing components if this new component should sit between them." };
       }
       calls.push({ name: "connect_components", args: { sourceId: left.id, targetId: "$created", kind: "async" } });
@@ -120,8 +147,10 @@ export function planCandidateMutation(message: string, architecture: Architectur
   const replicaMatch = text.match(/(\d+)\s*(?:workers|replicas|worker count)/i) ?? text.match(/from \d+ to (\d+)/i);
   if (/replica|worker count|increase|set/i.test(text) && replicaMatch) {
     const count = Number(replicaMatch[1]);
-    const target = findByLabel(architecture, text) ?? architecture.nodes.find((node) => node.type === "worker" || node.type === "agent-harness");
-    if (!target) return { kind: "clarify", reply: "Name the existing component whose replica count should change." };
+    const target = resolveNamedNode(architecture, text);
+    if (!target || target === "ambiguous") {
+      return { kind: "clarify", reply: "Name the existing component whose replica count should change." };
+    }
     const call: MutationToolCall = { name: "update_component", args: { nodeId: target.id, replicas: count } };
     return {
       kind: "mutate",
@@ -132,25 +161,30 @@ export function planCandidateMutation(message: string, architecture: Architectur
   }
 
   if (/^connect\b/i.test(text)) {
-    const named = architecture.nodes.filter((node) => text.toLowerCase().includes(node.label.toLowerCase()) || text.toLowerCase().includes(node.type));
-    if (named.length < 2) {
+    const directed = text.match(/^connect\s+(.+?)\s+to\s+(.+)$/i);
+    if (!directed) {
+      return { kind: "clarify", reply: "Name the connection as source to target. I will not infer direction from the canvas." };
+    }
+    const source = resolveNamedNode(architecture, directed[1] ?? "");
+    const target = resolveNamedNode(architecture, directed[2] ?? "");
+    if (!source || source === "ambiguous" || !target || target === "ambiguous" || source.id === target.id) {
       return { kind: "clarify", reply: "Name both components to connect. I will not guess the topology." };
     }
     const call: MutationToolCall = {
       name: "connect_components",
-      args: { sourceId: named[0]!.id, targetId: named[1]!.id, kind: /async|queue/i.test(text) ? "async" : "sync" },
+      args: { sourceId: source.id, targetId: target.id, kind: /async|queue/i.test(text) ? "async" : "sync" },
     };
     return {
       kind: "mutate",
       calls: [call],
       operations: [operationFromCall(call)],
-      reply: `Connected ${named[0]!.label} to ${named[1]!.label}.`,
+      reply: `Connected ${source.label} to ${target.label}.`,
     };
   }
 
   if (/^(remove|delete)\b/i.test(text)) {
-    const target = findByLabel(architecture, text);
-    if (!target) return { kind: "clarify", reply: "Name the existing component to remove." };
+    const target = resolveNamedNode(architecture, text.replace(/^(remove|delete)\s+/i, ""));
+    if (!target || target === "ambiguous") return { kind: "clarify", reply: "Name the existing component to remove." };
     const call: MutationToolCall = { name: "remove_component", args: { nodeId: target.id } };
     return {
       kind: "mutate",
@@ -164,4 +198,21 @@ export function planCandidateMutation(message: string, architecture: Architectur
     return { kind: "clarify", reply: "Tell me the exact component, connection, or setting to change. I will not infer a design change." };
   }
   return { kind: "none" };
+}
+
+export function planCandidateSimulation(message: string, scenario: Scenario | null): SimulationPlan {
+  const text = message.trim();
+  if (!/\b(run|simulate|simulation)\b/i.test(text)) return { kind: "none" };
+  if (!scenario) {
+    return { kind: "clarify", reply: "Name the public test to run. I will not choose a simulation for you." };
+  }
+  if (uncertainIntent(text) || !/^(run|simulate)\b/i.test(text)) {
+    return { kind: "clarify", reply: "Say the exact public test to run, for example Run the Normal load test." };
+  }
+  const lower = text.toLowerCase();
+  const matches = scenario.publicTests.filter((test) => lower.includes(test.name.toLowerCase()) || lower.includes(test.id.toLowerCase()));
+  if (matches.length !== 1) {
+    return { kind: "clarify", reply: "Name one public test exactly. I will not choose which simulation to run." };
+  }
+  return { kind: "run", testId: matches[0]!.id };
 }
