@@ -265,3 +265,27 @@ test("the whole lesson works by mouse", async ({ page }) => {
   await openLesson(page);
   await finishLesson(page);
 });
+
+test("leaving Watch or the lesson stops playback before it finishes", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  await openLesson(page);
+  await page.getByRole("button", { name: "Keeps climbing" }).click();
+  await page.getByRole("button", { name: "Run it" }).click();
+  await expect(page.getByText(/at \d+ s/)).toBeVisible();
+  await page.getByRole("button", { name: "Predict", exact: true }).click();
+  await page.waitForTimeout(4500);
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Now fix it" })).toHaveCount(0);
+  await expect(page.getByText(/at \d+ s/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Concepts, distributed systems" }).click();
+  await expect(page.getByTestId("concept-open-backpressure")).toBeVisible();
+  await page.waitForTimeout(4500);
+  expect(pageErrors).toEqual([]);
+  await page.getByTestId("concept-open-backpressure").click();
+  await expect(page.getByTestId("lesson-step-heading")).toHaveText("Watch the queue.");
+  await expect(page.getByRole("button", { name: "Now fix it" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Now fix it" })).toBeVisible({ timeout: 10_000 });
+});

@@ -33,6 +33,7 @@ import { LessonShell } from "./LessonShell";
 import { PREDICT_MAX_WAIT } from "./WaitChart";
 import { QueueLab } from "./QueueLab";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
+import { startWatchClock } from "./watch-clock";
 
 const SHAPES: Array<{ id: GuessShape; label: string }> = [
   { id: "low", label: "Stays low" },
@@ -90,27 +91,14 @@ export function BackpressureLesson({
   const liveRun = useMemo(() => runQueue(step === "fix" ? settings : START), [settings, step]);
   const explanation = explainRun(settings);
 
+  const watchFinished = watchDone || (step === "watch" && reducedMotion);
+
   useEffect(() => {
-    if (step !== "watch" || watchDone) return;
-    if (reducedMotion) {
+    if (step !== "watch" || watchDone || reducedMotion) return;
+    return startWatchClock(setPlayhead, () => {
       setPlayhead(60);
       setWatchDone(true);
-      return;
-    }
-    setPlayhead(0);
-    const started = performance.now();
-    let frame = 0;
-    const tick = (now: number) => {
-      const next = Math.min(60, ((now - started) / 4000) * 60);
-      setPlayhead(next);
-      if (next >= 60) {
-        setWatchDone(true);
-        return;
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    });
   }, [reducedMotion, step, watchDone]);
 
   const changeSettings = (nextSettings: QueueSettings) => {
@@ -149,7 +137,11 @@ export function BackpressureLesson({
     if (index > progress.furthestStep) return;
     persist(visitStep(progress, index));
     setStep(next);
-    if (next === "watch") setWatchDone(progress.furthestStep >= stepIndex("fix") || Boolean(progress.review) || reducedMotion);
+    if (next === "watch") {
+      const done = progress.furthestStep >= stepIndex("fix") || Boolean(progress.review) || reducedMotion;
+      setWatchDone(done);
+      setPlayhead(done ? 60 : 0);
+    }
   };
 
   const advance = (next: LessonStep) => {
@@ -161,9 +153,10 @@ export function BackpressureLesson({
     }
   };
 
-  const heading = headingFor(step, watchDone, progress.guess);
+  const heading = headingFor(step, watchFinished, progress.guess);
   const labVisible = step === "predict" || step === "watch" || step === "fix";
-  const second = step === "watch" ? Math.floor(playhead) : step === "fix" ? 60 : 0;
+  const shownPlayhead = watchFinished ? 60 : playhead;
+  const second = step === "watch" ? Math.floor(shownPlayhead) : step === "fix" ? 60 : 0;
   const labRun = step === "predict" ? { ...startRun, waiting: startRun.waiting.map(() => 0), waits: startRun.waits.map(() => 0), longestWait: 0 } : liveRun;
 
   return (
@@ -182,7 +175,7 @@ export function BackpressureLesson({
           progress={progress}
           settings={settings}
           explanation={explanation}
-          watchDone={watchDone}
+          watchDone={watchFinished}
           checked={checked}
           picked={picked}
           lockedNotice={lockedNotice}
@@ -224,11 +217,11 @@ export function BackpressureLesson({
             second={second}
             guess={step === "fix" ? null : progress.guess}
             actual={step === "predict" ? null : liveRun.waits}
-            playhead={step === "watch" ? playhead : 60}
+            playhead={step === "watch" ? shownPlayhead : 60}
             maxWait={step === "fix" ? fixChartMax(liveRun.longestWait) : PREDICT_MAX_WAIT}
             drawable={step === "predict"}
             showGoal={step === "fix"}
-            chartCaption={step === "watch" ? (watchDone ? "after 1 min" : `at ${Math.floor(playhead)} s`) : ""}
+            chartCaption={step === "watch" ? (watchFinished ? "after 1 min" : `at ${Math.floor(shownPlayhead)} s`) : ""}
             onGuess={(guess) => persist({ ...progress, guess })}
           />
           {step === "predict" && hasGuess(progress.guess) && (
