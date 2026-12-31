@@ -279,6 +279,7 @@ export function Workspace() {
             mobileVisible={mobilePane === "requirements"}
             onToggle={() => store.togglePanel("requirements")}
             className="min-h-0 flex-1"
+            inset="comfortable"
           >
             <RequirementsBrief scenario={scenario} onOpenTest={openTest} />
           </SectionFrame>

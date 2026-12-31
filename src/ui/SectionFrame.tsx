@@ -10,6 +10,7 @@ interface SectionFrameProps {
   onToggle: () => void;
   className?: string;
   flush?: boolean;
+  inset?: "default" | "comfortable";
   style?: CSSProperties;
   children: ReactNode;
 }
@@ -22,6 +23,7 @@ export function SectionFrame({
   onToggle,
   className = "",
   flush = false,
+  inset = "default",
   style,
   children,
 }: SectionFrameProps) {
@@ -46,7 +48,7 @@ export function SectionFrame({
       className={`min-h-0 min-w-0 flex-col bg-card/30 ${mobileVisible ? "flex" : "hidden lg:flex"} ${className}`}
       style={style}
     >
-      <header className="flex h-9 items-center justify-between gap-2 px-3">
+      <header className={`flex h-9 items-center justify-between gap-2 ${inset === "comfortable" ? "px-4" : "px-3"}`}>
         <h2 className="text-xs font-medium tracking-wide text-muted-foreground">{title}</h2>
         <TooltipProvider>
           <Tooltip>
@@ -63,7 +65,7 @@ export function SectionFrame({
           </Tooltip>
         </TooltipProvider>
       </header>
-      <div className={`min-h-0 flex-1 ${flush ? "overflow-hidden" : "overflow-auto px-3 pb-3"}`}>{children}</div>
+      <div className={`min-h-0 flex-1 ${flush ? "overflow-hidden" : inset === "comfortable" ? "overflow-auto px-4 pt-1 pb-4" : "overflow-auto px-3 pb-3"}`}>{children}</div>
     </section>
   );
 }
