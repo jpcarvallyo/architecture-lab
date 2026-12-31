@@ -91,7 +91,7 @@ export function requestsAssistance(message: string): boolean {
   const text = message.toLowerCase();
   if (isExplicitMutation(message) || isSimulationRequest(message) || requestsSimulationEvidence(message)) return false;
   return [
-    /does this make sense/,
+    /does this (?:design )?make sense/,
     /make sense here/,
     /is this (ok|okay|correct|right|good|fine|reasonable)/,
     /should i\b/,
@@ -122,7 +122,7 @@ export function requestsAssistance(message: string): boolean {
 /** Interview mode treats any non-command question as interviewer work, including indirect asks. */
 export function interviewMustNotAdvise(message: string): boolean {
   if (isExplicitMutation(message) || isSimulationRequest(message) || requestsSimulationEvidence(message)) return false;
-  if (/requirements|objective|inspect architecture|show architecture|list .*components|supported components/i.test(message)) {
+  if (/requirements|objective|what does the prompt require|^inspect\b|show architecture|list .*components|supported components/i.test(message.trim())) {
     return false;
   }
   return requestsAssistance(message) || /[?]/.test(message) || /^(how|why|what|should|is|does|can|could|would)\b/i.test(message.trim());

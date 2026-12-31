@@ -92,8 +92,8 @@ test("offline companion keeps interview restrictions", async ({ page }) => {
   await reset(page);
   await page.getByTestId("mode-interview").click();
   await page.getByTestId("start-document-processing").click();
-  await expect(page.getByTestId("model-opt-in")).toBeDisabled();
-  await expect(page.getByTestId("assistant-panel")).toContainText("Offline");
+  await expect(page.getByTestId("model-opt-in")).toHaveCount(0);
+  await expect(page.getByTestId("assistant-panel")).toContainText("offline");
   await page.getByTestId("assistant-input").fill("How would a staff engineer place the worker behind the client?");
   await page.getByTestId("assistant-panel").getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("assistant-panel")).toContainText("will not confirm a design");

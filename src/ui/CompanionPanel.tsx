@@ -32,16 +32,17 @@ export function CompanionPanel({
           {modeInCompanion ? <SessionMode text={modeText} /> : <span className="capitalize">{modeText}</span>}
           <span>{companionTail}</span>
         </p>
-        <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
-          <input
-            type="checkbox"
-            data-testid="model-opt-in"
-            checked={store.modelOptIn}
-            disabled={!modelConfigured}
-            onChange={(event) => store.setModelOptIn(event.target.checked)}
-          />
-          {modelConfigured ? "Model replies" : "Offline"}
-        </label>
+        {modelConfigured && (
+          <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <input
+              type="checkbox"
+              data-testid="model-opt-in"
+              checked={store.modelOptIn}
+              onChange={(event) => store.setModelOptIn(event.target.checked)}
+            />
+            Model replies
+          </label>
+        )}
       </div>
       {store.interviewLocked && (
         <p className="mt-2 text-sm leading-5 text-muted-foreground">Can clarify the brief, make a change you name, run a test, and report its numbers. Will not assess or suggest.</p>

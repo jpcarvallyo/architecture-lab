@@ -3,7 +3,8 @@ import { activityFromCommit, type ActivityEntry, type ActivityKind, type Activit
 import { applyCommand } from "../domain/commands";
 import { createNode, emptyArchitecture } from "../domain/architecture";
 import type { Architecture, ArchitectureCommand, InterviewMode } from "../domain/types";
-import { runOfflineAssistant } from "../ai/assistant";
+import { GENERIC_ASSISTANT_REPLY, runOfflineAssistant } from "../ai/assistant";
+import { suggestedPrompts } from "../domain/activity";
 import { requestModelReply } from "../ai/companion-client";
 import { sanitizeInterviewReply } from "../ai/interview-guard";
 import {
@@ -520,7 +521,9 @@ export const useLabStore = create<LabState>((set, get) => ({
       tutorStep: state.tutorStep,
       results: reviewResults,
     });
-    const commandHandled = offline.mutations > 0 || /^(add|connect|remove|set|increase)\b/i.test(message.trim()) || /requirements|inspect architecture|list .*components/i.test(message);
+    const commandHandled = offline.mutations > 0
+      || /^(add|connect|remove|set|increase)\b/i.test(message.trim())
+      || /requirements|what does the prompt require|^inspect\b|list .*components|does this design make sense/i.test(message.trim());
     const interviewAdvice = interviewLocked && (requestsAssistance(message) || interviewMustNotAdvise(message));
     let reply = offline.reply;
     const changed = offline.architecture.revision !== state.architecture.revision;
@@ -559,6 +562,17 @@ export const useLabStore = create<LabState>((set, get) => ({
     const latest = get();
     const stillLocked = latest.interviewLocked && !latest.reviewUnlocked;
     if (stillLocked) reply = sanitizeInterviewReply(reply, interviewAssistanceReply(scenarioOf(latest.scenarioId)));
+    const previousAssistant = [...latest.conversation].reverse().find((turn) => turn.role === "assistant")?.text;
+    if (reply === GENERIC_ASSISTANT_REPLY && previousAssistant === GENERIC_ASSISTANT_REPLY) {
+      const selectedLabel = latest.architecture.nodes.find((node) => node.id === latest.selectedNodeId)?.label ?? null;
+      const prompts = suggestedPrompts({
+        mode: latest.mode,
+        interviewLocked: stillLocked,
+        scenario: scenarioOf(latest.scenarioId),
+        selectedLabel,
+      });
+      reply = `Try one of these: ${prompts.join("; ")}`;
+    }
     const tutorHelp = !stillLocked && (requestsAssistance(message) || /hint|explain|why|stuck/i.test(message));
     set({
       conversation: [...latest.conversation, { role: "user", text: message }, { role: "assistant", text: reply }],

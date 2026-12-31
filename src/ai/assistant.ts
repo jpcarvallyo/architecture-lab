@@ -12,6 +12,10 @@ import {
   simulationEvidenceReply,
 } from "./policy";
 import type { TestOutcome } from "../grading/evaluate";
+import { describeOutcome } from "../ui/workspace-evidence";
+
+export const GENERIC_ASSISTANT_REPLY =
+  "I can inspect the architecture or requirements, add a named component, connect named components, or change a replica count. Simulation numbers come only from the simulator.";
 
 export const assistantToolSchema = z.discriminatedUnion("name", [
   z.object({ name: z.literal("inspect_architecture"), args: z.object({}).strict() }),
@@ -68,7 +72,7 @@ export function runOfflineAssistant(input: {
   let architecture = input.architecture;
   let mutations = 0;
 
-  if (/requirements|objective/i.test(message)) {
+  if (/requirements|objective|what does the prompt require/i.test(message)) {
     const text = input.scenario
       ? input.scenario.requirements.map((requirement) => `- ${requirement.text}`).join("\n")
       : "Sandbox mode has no scenario requirements.";
@@ -84,9 +88,32 @@ export function runOfflineAssistant(input: {
     };
   }
 
-  if (/inspect architecture|show architecture/i.test(message)) {
+  if (/inspect (?:the )?architecture|show architecture/i.test(message)) {
     const nodes = architecture.nodes.map((node) => `${node.label} [${node.id}]`).join(", ") || "empty";
     return { reply: `Components: ${nodes}`, architecture, mutations, assumptions };
+  }
+
+  const inspectNamed = message.match(/^inspect\s+(.+)$/i);
+  if (inspectNamed) {
+    const named = inspectNamed[1]!.trim();
+    const node = architecture.nodes.find((item) => item.label.toLowerCase() === named.toLowerCase() || item.type === named.toLowerCase());
+    if (!node) {
+      return { reply: `I could not find a component named ${named}.`, architecture, mutations, assumptions };
+    }
+    const connections = architecture.edges
+      .filter((edge) => edge.source === node.id || edge.target === node.id)
+      .map((edge) => {
+        const otherId = edge.source === node.id ? edge.target : edge.source;
+        const other = architecture.nodes.find((item) => item.id === otherId);
+        return other?.label ?? otherId;
+      });
+    const linked = connections.length > 0 ? connections.join(", ") : "none";
+    return {
+      reply: `${node.label} is a ${CATALOG.find((entry) => entry.type === node.type)?.label ?? node.type} with ${node.config.replicas} replica${node.config.replicas === 1 ? "" : "s"}. Connected to: ${linked}.`,
+      architecture,
+      mutations,
+      assumptions,
+    };
   }
 
   const addMatch = message.match(/add (?:a |an )?(.+?)(?: between| in front| before| after|$)/i);
@@ -155,6 +182,17 @@ export function runOfflineAssistant(input: {
   }
 
   const interviewLocked = input.mode === "interview" && !input.reviewUnlocked;
+  if (/does this design make sense/i.test(message)) {
+    if (interviewLocked) {
+      return { reply: interviewAssistanceReply(input.scenario), architecture, mutations, assumptions };
+    }
+    return {
+      reply: designSenseReply(input.scenario, input.results ?? [], Boolean(input.reviewUnlocked)),
+      architecture,
+      mutations,
+      assumptions,
+    };
+  }
   if (requestsSimulationEvidence(message)) {
     const latest = [...(input.results ?? [])].reverse().find((result) => result.visibility !== "hidden" || input.reviewUnlocked) ?? null;
     return {
@@ -189,11 +227,27 @@ export function runOfflineAssistant(input: {
   }
 
   return {
-    reply: "I can inspect the architecture or requirements, add a named component, connect named components, or change a replica count. Simulation numbers come only from the simulator.",
+    reply: GENERIC_ASSISTANT_REPLY,
     architecture,
     mutations,
     assumptions,
   };
+}
+
+function designSenseReply(scenario: Scenario | null, results: TestOutcome[], reviewUnlocked: boolean): string {
+  const visible = results.filter((result) => result.visibility !== "hidden" || reviewUnlocked);
+  const latest = visible.at(-1) ?? null;
+  if (!latest) return "No simulation results yet. Run a public test, then ask whether the design makes sense.";
+  if (!scenario) return `${latest.name} ${latest.passed ? "passed" : "failed"}. Which requirement should this design satisfy?`;
+  const failedRequirements = [...new Set(latest.checks.filter((check) => !check.passed).map((check) => {
+    return scenario.requirements.find((requirement) => requirement.id === check.requirementId)?.text ?? check.label;
+  }))];
+  const described = describeOutcome(latest, scenario);
+  if (latest.passed) {
+    return `${latest.name} met the public checks. Which requirement should this design satisfy next?`;
+  }
+  const unmet = failedRequirements.length > 0 ? failedRequirements.join(" ") : "A public requirement is not met.";
+  return `${unmet} Main cause: ${described.body} Which requirement should this placement satisfy?`;
 }
 
 function tutorReply(
