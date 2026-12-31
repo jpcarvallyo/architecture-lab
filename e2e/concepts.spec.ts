@@ -44,6 +44,7 @@ test("every concept opens a complete handbook page", async ({ page }) => {
   await openLibrary(page);
   for (const id of CONCEPTS) {
     await page.getByTestId(`concept-open-${id}`).click();
+    if (id === "backpressure") await page.getByTestId("lesson-reference").click();
     await expectHandbook(page);
     await page.getByRole("button", { name: "Concept library" }).click();
     await expect(page.getByTestId("concept-library")).toBeVisible();
@@ -53,6 +54,7 @@ test("every concept opens a complete handbook page", async ({ page }) => {
 test("related concept links open the named library entry", async ({ page }) => {
   await openLibrary(page);
   await page.getByTestId("concept-open-backpressure").click();
+  await page.getByTestId("lesson-reference").click();
   await expect(page.getByRole("heading", { name: "Backpressure" })).toBeVisible();
   await page.getByTestId("concept-related-isolation").click();
   await expect(page.getByRole("heading", { name: "Isolation" })).toBeVisible();

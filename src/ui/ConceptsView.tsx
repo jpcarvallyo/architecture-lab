@@ -1,9 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { conceptPagesOpen } from "../concepts/access";
-import { ConceptDiagram } from "../concepts/ConceptDiagram";
-import { CONCEPTS, TRACK_LABEL, conceptById, relatedConcepts, type Concept, type ConceptTrack } from "../concepts/library";
+import { CONCEPTS, TRACK_LABEL, conceptById, type ConceptTrack } from "../concepts/library";
+import { BACKPRESSURE } from "../learning/backpressure-lesson";
 import { useLabStore } from "../store/lab-store";
+import { BackpressureLesson } from "./lesson/BackpressureLesson";
+import { ConceptHandbook } from "./ConceptHandbook";
 
 const TRACKS: ConceptTrack[] = ["distributed", "agentic", "frontend"];
 
@@ -20,7 +22,7 @@ export function ConceptsView() {
     [track],
   );
 
-  if (!open) {
+  if (!open && selectedId !== BACKPRESSURE.conceptId) {
     return (
       <main className="mx-auto max-w-4xl px-4 py-6" data-testid="concept-library-locked">
         <Button variant="ghost" onClick={() => setView("workspace")}>Return to attempt</Button>
@@ -42,8 +44,12 @@ export function ConceptsView() {
     );
   }
 
+  if (selected?.id === BACKPRESSURE.conceptId) {
+    return <BackpressureLesson onBack={() => setSelectedId(null)} onOpen={setSelectedId} />;
+  }
+
   if (selected) {
-    return <ConceptPage concept={selected} onBack={() => setSelectedId(null)} onOpen={setSelectedId} />;
+    return <ConceptHandbook concept={selected} onBack={() => setSelectedId(null)} onOpen={setSelectedId} />;
   }
 
   return (
@@ -113,101 +119,5 @@ function TrackFilter({
     >
       {label}
     </button>
-  );
-}
-
-function ConceptPage({
-  concept,
-  onBack,
-  onOpen,
-}: {
-  concept: Concept;
-  onBack: () => void;
-  onOpen: (id: string) => void;
-}) {
-  const related = relatedConcepts(concept);
-  return (
-    <main className="mx-auto max-w-4xl px-4 py-6" data-testid="concept-page">
-      <Button variant="ghost" onClick={onBack}>Concept library</Button>
-      <p className="mt-3 font-mono text-xs text-muted-foreground">{TRACK_LABEL[concept.track]}</p>
-      <h1 className="mt-1 text-2xl font-semibold">{concept.title}</h1>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{concept.summary}</p>
-
-      <Section title="Explanation" testId="concept-explanation">
-        {concept.explanation.map((paragraph) => (
-          <p key={paragraph} className="text-sm leading-6">{paragraph}</p>
-        ))}
-      </Section>
-
-      <Section title="Real-world analogy" testId="concept-analogy">
-        <p className="text-sm leading-6">{concept.analogy}</p>
-      </Section>
-
-      <Section title="Architecture visualization" testId="concept-visual">
-        <ConceptDiagram id={concept.id} />
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">{concept.visualCaption}</p>
-        <p className="mt-1 text-xs text-muted-foreground">Educational illustration, not a simulation-engine result.</p>
-      </Section>
-
-      <Section title="When to use it" testId="concept-when">
-        <BulletList items={concept.whenToUse} />
-      </Section>
-
-      <Section title="Trade-offs" testId="concept-tradeoffs">
-        <p className="text-sm leading-6">{concept.tradeoff}</p>
-        <TradeoffGroup title="Benefits" items={concept.tradeoffs.benefits} />
-        <TradeoffGroup title="Limitations" items={concept.tradeoffs.limitations} />
-        <TradeoffGroup title="Failure modes" items={concept.tradeoffs.failureModes} />
-        <TradeoffGroup title="Alternatives" items={concept.tradeoffs.alternatives} />
-      </Section>
-
-      <Section title="Concrete example" testId="concept-example">
-        <p className="text-sm leading-6">{concept.example}</p>
-      </Section>
-
-      <Section title="Interview takeaway" testId="concept-takeaway">
-        {concept.interviewTakeaway.map((paragraph) => (
-          <p key={paragraph} className="text-sm leading-6">{paragraph}</p>
-        ))}
-      </Section>
-
-      <Section title="Related concepts" testId="concept-related">
-        <ul className="flex flex-wrap gap-2">
-          {related.map((item) => (
-            <li key={item.id}>
-              <Button variant="outline" size="sm" data-testid={`concept-related-${item.id}`} onClick={() => onOpen(item.id)}>
-                {item.title}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      </Section>
-    </main>
-  );
-}
-
-function Section({ title, testId, children }: { title: string; testId: string; children: ReactNode }) {
-  return (
-    <section className="mt-8 space-y-3" data-testid={testId}>
-      <h2 className="text-sm font-medium">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-function BulletList({ items }: { items: string[] }) {
-  return (
-    <ul className="list-disc space-y-2 pl-5 text-sm leading-6">
-      {items.map((item) => <li key={item}>{item}</li>)}
-    </ul>
-  );
-}
-
-function TradeoffGroup({ title, items }: { title: string; items: string[] }) {
-  return (
-    <div>
-      <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</h3>
-      <BulletList items={items} />
-    </div>
   );
 }
