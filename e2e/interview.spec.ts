@@ -160,6 +160,7 @@ test("workspace sections resize and collapse", async ({ page }) => {
     indexedDB.deleteDatabase("architecture-lab");
     localStorage.removeItem("architecture-lab-layout");
     localStorage.removeItem("architecture-lab-layout-v2");
+    localStorage.removeItem("architecture-lab-layout-v3");
   });
   await page.reload();
   await page.getByTestId("start-document-processing").click();
@@ -177,7 +178,7 @@ test("workspace sections resize and collapse", async ({ page }) => {
 
   await page.getByTestId("simulation-panel").getByRole("button", { name: "Collapse" }).click();
   await expect(page.getByTestId("simulation-panel")).toHaveCount(0);
-  await page.getByRole("button", { name: "Simulation", exact: true }).click();
+  await page.getByRole("button", { name: "Evidence", exact: true }).click();
   await expect(page.getByTestId("simulation-panel")).toBeVisible();
 });
 

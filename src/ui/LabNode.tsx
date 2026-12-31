@@ -25,6 +25,7 @@ export interface LabNodeData extends Record<string, unknown> {
   throughput: number | null;
   queueDepth: number | null;
   mark?: "new" | "changed";
+  stale?: boolean;
 }
 
 export type LabFlowNode = Node<LabNodeData, "lab">;
@@ -56,8 +57,9 @@ const BLOCK_PATTERN: Record<ReturnType<typeof blockStateMark>["pattern"], string
 export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
   const band = useViewportStore((state) => zoomBand(state.transform[2]));
   const metric = nodeMetric(data);
-  const tone = nodeTone(data.health);
+  const tone = data.stale && nodeTone(data.health) === "load" ? "neutral" : nodeTone(data.health);
   const queue = isQueueType(data.componentType);
+  const metricClass = data.stale ? "text-ink-3" : tone === "neutral" ? "text-muted-foreground" : TONE_TEXT[tone];
   const replicas = replicaLabel(data.replicas);
   const stack = replicaStackCount(data.replicas);
   const accessibleName = nodeAccessibleName(data.label, data.health, metric);
@@ -112,7 +114,7 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
         )}
         {band === "full" && (
           <>
-            <div className={`flex items-baseline justify-between gap-2 font-mono text-[12px] tabular-nums ${tone === "neutral" ? "text-muted-foreground" : TONE_TEXT[tone]}`}>
+            <div className={`flex items-baseline justify-between gap-2 font-mono text-[12px] tabular-nums ${metricClass}`}>
               <span className="truncate">{metric}</span>
               <span className="flex shrink-0 items-baseline gap-1">
                 {data.mark && (
@@ -123,7 +125,9 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
                 {replicas && <span className="text-foreground">{replicas}</span>}
               </span>
             </div>
-            {queue ? <QueueSlots depth={data.queueDepth} tone={tone} health={data.health} /> : <LoadGauge utilization={data.utilization} health={data.health} tone={tone} />}
+            <span className={data.stale ? "opacity-40" : undefined}>
+              {queue ? <QueueSlots depth={data.queueDepth} tone={tone} health={data.health} /> : <LoadGauge utilization={data.utilization} health={data.health} tone={tone} />}
+            </span>
           </>
         )}
         <Handle type="source" position={Position.Right} data-testid={`handle-source-${data.label}`} />

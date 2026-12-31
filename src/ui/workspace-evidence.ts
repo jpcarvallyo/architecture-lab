@@ -1,0 +1,220 @@
+import { catalogEntry } from "../domain/catalog";
+import type { Architecture, ComponentType } from "../domain/types";
+import type { CheckOutcome, TestOutcome } from "../grading/evaluate";
+import type { Scenario, ScenarioTest } from "../scenarios/types";
+
+export type EvidenceFreshness = "current" | "stale" | "unverified";
+export type ProgressStep = "Understand" | "Build" | "Test" | "Explain";
+export type VerdictTone = "neutral" | "fail" | "met";
+
+export interface OutcomeDescription {
+  heading: string;
+  body: string;
+}
+
+export interface RequirementVerdict {
+  text: string;
+  tone: VerdictTone;
+  testId: string | null;
+}
+
+function stable(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stable(record[key])}`).join(",")}}`;
+}
+
+/**
+ * Session evidence key for the current engine.
+ * Position stays in the key because this engine orders nodes by x.
+ * Drop position only when the graph-driven engine replaces that ordering.
+ */
+export function evidenceIdentity(architecture: Architecture, testId: string, seed: number): string {
+  const nodes = [...architecture.nodes]
+    .sort((left, right) => left.id.localeCompare(right.id))
+    .map((node) => ({
+      id: node.id,
+      type: node.type,
+      label: node.label,
+      position: node.position,
+      config: node.config,
+      groupId: node.groupId,
+      trustZone: node.trustZone,
+      tenantScope: node.tenantScope,
+      dataOwner: node.dataOwner,
+    }));
+  const edges = [...architecture.edges]
+    .sort((left, right) => left.id.localeCompare(right.id))
+    .map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      kind: edge.kind,
+      label: edge.label,
+      boundary: edge.boundary,
+    }));
+  const groups = [...architecture.groups]
+    .sort((left, right) => left.id.localeCompare(right.id))
+    .map((group) => ({ id: group.id, label: group.label, nodeIds: [...group.nodeIds].sort() }));
+  return stable({ testId, seed, nodes, edges, groups });
+}
+
+export function evidenceFreshness(storedKey: string | undefined, currentKey: string): EvidenceFreshness {
+  if (!storedKey) return "unverified";
+  return storedKey === currentKey ? "current" : "stale";
+}
+
+export function worstFreshness(values: EvidenceFreshness[]): EvidenceFreshness {
+  if (values.includes("unverified")) return "unverified";
+  if (values.includes("stale")) return "stale";
+  return "current";
+}
+
+function testsFor(scenario: Scenario, outcome: TestOutcome): ScenarioTest[] {
+  return outcome.visibility === "hidden" ? [...scenario.publicTests, ...scenario.hiddenTests] : scenario.publicTests;
+}
+
+function architectureCheck(scenario: Scenario, outcome: TestOutcome, check: CheckOutcome) {
+  const test = testsFor(scenario, outcome).find((item) => item.id === outcome.testId);
+  return test?.architectureChecks.find((item) => item.label === check.label) ?? null;
+}
+
+function missingArchitectureText(scenario: Scenario, outcome: TestOutcome, check: CheckOutcome): string {
+  const spec = architectureCheck(scenario, outcome, check);
+  const types = spec?.anyOfTypes ?? spec?.allOfTypes ?? [];
+  if (types.includes("react-app")) return "Nothing in this design is a React application.";
+  if (types.length === 0) return `${check.label} is missing.`;
+  const labels = types.map((type) => catalogEntry(type as ComponentType).label);
+  return `Nothing in this design is a ${labels.join(" or ")}.`;
+}
+
+function checkLimit(check: CheckOutcome): string {
+  return `${check.label}: expected ${check.expected}, actual ${check.actual}`;
+}
+
+export function describeOutcome(outcome: TestOutcome, scenario: Scenario): OutcomeDescription {
+  const heading = outcome.passed ? `${outcome.name} holds` : `${outcome.name} fails`;
+  if (outcome.passed) {
+    const arrival = scenario.publicTests.find((test) => test.id === outcome.testId)?.workload.arrivalRps ?? scenario.baseWorkload.arrivalRps;
+    return {
+      heading,
+      body: `Observed throughput ${outcome.simulation.throughput}/s, p95 ${outcome.simulation.p95Ms} ms, against an arrival rate of ${arrival}/s.`,
+    };
+  }
+
+  const failedArchitecture = outcome.checks.find((check) => !check.passed && architectureCheck(scenario, outcome, check));
+  if (failedArchitecture) {
+    const recovery = outcome.simulation.recoverySec === Number.POSITIVE_INFINITY ? " Recovery never completed." : "";
+    return {
+      heading,
+      body: `${missingArchitectureText(scenario, outcome, failedArchitecture)}${recovery}`,
+    };
+  }
+
+  const causes = outcome.simulation.nodes.filter((node) => node.health === "saturated" || node.health === "unavailable");
+  const failed = outcome.checks.find((check) => !check.passed);
+  const limit = failed ? checkLimit(failed) : "A public check failed.";
+  if (causes.length > 0) {
+    const named = causes.map((node) => `${node.label} is ${node.health === "saturated" ? "over capacity" : "down"}`).join(". ");
+    return {
+      heading: `${outcome.name} fails at ${causes[0].label}`,
+      body: `${named}. ${limit}.`,
+    };
+  }
+  return { heading, body: `${limit}.` };
+}
+
+function coveringTests(requirementId: string, publicTests: ScenarioTest[]): ScenarioTest[] {
+  return publicTests.filter((test) => (
+    test.checks.some((check) => check.requirementId === requirementId)
+    || test.architectureChecks.some((check) => check.requirementId === requirementId)
+  ));
+}
+
+export function requirementVerdict(input: {
+  requirementId: string;
+  publicTests: ScenarioTest[];
+  results: TestOutcome[];
+  freshness: EvidenceFreshness;
+  revision: number;
+}): RequirementVerdict {
+  const covering = coveringTests(input.requirementId, input.publicTests);
+  if (covering.length === 0) {
+    return { text: "No public test covers this", tone: "neutral", testId: null };
+  }
+
+  const publicIds = new Set(input.publicTests.map((test) => test.id));
+  const relevant = input.results.filter((result) => publicIds.has(result.testId) && result.visibility === "public");
+  const ran = covering.filter((test) => relevant.some((result) => result.testId === test.id));
+  const failing = relevant.flatMap((result) => result.checks
+    .filter((check) => check.requirementId === input.requirementId && !check.passed)
+    .map((check) => ({ check, testName: result.name, testId: result.testId })));
+
+  let text: string;
+  let tone: VerdictTone;
+  let testId: string | null = covering[0]?.id ?? null;
+  if (failing[0]) {
+    text = `Not met. ${failing[0].check.label} ${failing[0].check.actual}`;
+    tone = "fail";
+    testId = failing[0].testId;
+  } else if (ran.length < covering.length) {
+    text = "Not tested yet";
+    tone = "neutral";
+    testId = covering.find((test) => !ran.some((item) => item.id === test.id))?.id ?? testId;
+  } else {
+    const names = [...new Set(ran.map((test) => test.name))];
+    text = `Met in ${names.join(", ")}`;
+    tone = "met";
+    testId = ran[0]?.id ?? testId;
+  }
+
+  if (input.freshness === "stale" && ran.length > 0) text = `${text} at rev ${input.revision}`;
+  if (input.freshness === "unverified" && ran.length > 0) text = `${text} unverified`;
+  return { text, tone, testId };
+}
+
+export function progressStep(input: {
+  nodeCount: number;
+  publicTests: ScenarioTest[];
+  results: TestOutcome[];
+  freshness: EvidenceFreshness;
+}): ProgressStep {
+  if (input.nodeCount === 0) return "Understand";
+  if (input.results.some((result) => result.visibility === "public") && input.freshness !== "current") return "Test";
+  const publicResults = input.results.filter((result) => result.visibility === "public");
+  const everyPassed = input.publicTests.length > 0 && input.publicTests.every((test) => (
+    publicResults.some((result) => result.testId === test.id && result.passed)
+  ));
+  if (everyPassed && input.freshness === "current") return "Explain";
+  return "Build";
+}
+
+export function mergePublicRun(previousResults: TestOutcome[], freshPublic: TestOutcome[]): {
+  previousResults: TestOutcome[];
+  results: TestOutcome[];
+  activeResultId: string | null;
+} {
+  const replaced = new Set(freshPublic.map((result) => result.testId));
+  const kept = previousResults.filter((result) => !replaced.has(result.testId));
+  const failing = freshPublic.find((result) => !result.passed);
+  return {
+    previousResults,
+    results: [...kept, ...freshPublic],
+    activeResultId: failing?.testId ?? freshPublic.at(-1)?.testId ?? null,
+  };
+}
+
+export function displayMetric(value: number): string {
+  return value === Number.POSITIVE_INFINITY ? "Never" : String(value);
+}
+
+export function freshnessFor(
+  testId: string | undefined,
+  keys: Record<string, string>,
+  architecture: Architecture,
+  seed: number,
+): EvidenceFreshness {
+  if (!testId) return "current";
+  return evidenceFreshness(keys[testId], evidenceIdentity(architecture, testId, seed));
+}

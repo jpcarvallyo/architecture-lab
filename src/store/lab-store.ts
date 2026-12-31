@@ -18,6 +18,7 @@ import {
 import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
 import { evaluateScenarioTest, type TestOutcome } from "../grading/evaluate";
+import { evidenceIdentity, mergePublicRun } from "../ui/workspace-evidence";
 import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
 import { getScenario } from "../scenarios/catalog";
@@ -63,6 +64,7 @@ interface LabState {
   activity: ActivityEntry[];
   results: TestOutcome[];
   previousResults: TestOutcome[];
+  evidenceKeys: Record<string, string>;
   activeResultId: string | null;
   justification: Justification;
   report: GradeReport | null;
@@ -99,6 +101,8 @@ interface LabState {
   selectEdge: (id: string | null) => void;
   beginConnect: (id: string | null) => void;
   runTest: (testId: string) => void;
+  runAllPublicTests: () => void;
+  selectResult: (testId: string) => void;
   askAssistant: (message: string) => Promise<void>;
   setJustificationField: (key: keyof Justification, value: string) => void;
   submit: () => Promise<void>;
@@ -208,6 +212,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   activity: [],
   results: [],
   previousResults: [],
+  evidenceKeys: {},
   activeResultId: null,
   justification: emptyJustification(),
   report: null,
@@ -262,6 +267,7 @@ export const useLabStore = create<LabState>((set, get) => ({
         conversation: fresh.conversation,
         activity: fresh.activity ?? [],
         results: fresh.results,
+        evidenceKeys: {},
         justification: fresh.justification ?? emptyJustification(),
         report: fresh.report,
         attemptId: fresh.id,
@@ -290,6 +296,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       activity: [],
       results: [],
       previousResults: [],
+      evidenceKeys: {},
       justification: emptyJustification(),
       report: null,
       attemptId: createId("attempt"),
@@ -317,6 +324,8 @@ export const useLabStore = create<LabState>((set, get) => ({
       conversation: [],
       activity: [],
       results: [],
+      previousResults: [],
+      evidenceKeys: {},
       report: null,
       attemptId: createId("attempt"),
       startedAt: new Date().toISOString(),
@@ -345,6 +354,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       conversation: open.conversation,
       activity: open.activity ?? [],
       results: open.results,
+      evidenceKeys: {},
       justification: open.justification ?? emptyJustification(),
       report: open.report,
       attemptId: open.id,
@@ -377,6 +387,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       past: [],
       future: [],
       report: null,
+      evidenceKeys: {},
       userMutations: 0,
       assistantMutations: 0,
       tutorStep: 0,
@@ -438,10 +449,26 @@ export const useLabStore = create<LabState>((set, get) => ({
     set({
       previousResults: get().results,
       results: [...get().results.filter((result) => result.testId !== testId), outcome],
+      evidenceKeys: { ...get().evidenceKeys, [testId]: evidenceIdentity(get().architecture, testId, get().seed) },
       activeResultId: outcome.testId,
     });
     void get().persist();
   },
+  runAllPublicTests: () => {
+    const scenario = scenarioOf(get().scenarioId);
+    if (!scenario) return;
+    const architecture = get().architecture;
+    const seed = get().seed;
+    const fresh = scenario.publicTests.map((test) => evaluateScenarioTest(scenario, architecture, test, seed));
+    const merged = mergePublicRun(get().results, fresh);
+    const evidenceKeys = { ...get().evidenceKeys };
+    for (const test of scenario.publicTests) {
+      evidenceKeys[test.id] = evidenceIdentity(architecture, test.id, seed);
+    }
+    set({ ...merged, evidenceKeys });
+    void get().persist();
+  },
+  selectResult: (testId) => set({ activeResultId: testId }),
   askAssistant: async (message) => {
     const state = get();
     const origin = {

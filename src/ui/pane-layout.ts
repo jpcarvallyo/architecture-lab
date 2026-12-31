@@ -7,26 +7,26 @@ export interface PaneLayout {
 }
 
 export const DEFAULT_LAYOUT: PaneLayout = {
-  left: 280,
-  right: 292,
-  bottom: 292,
+  left: 272,
+  right: 344,
+  bottom: 252,
   catalog: 228,
   assistant: 0.46,
 };
 
-const STORAGE_KEY = "architecture-lab-layout-v2";
+const STORAGE_KEY = "architecture-lab-layout-v3";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
 export function clampLayout(layout: PaneLayout, viewport: { width: number; height: number }): PaneLayout {
-  const maxSide = Math.max(180, Math.floor(viewport.width * 0.4));
+  const maxSide = Math.max(200, Math.min(Math.floor(viewport.width * 0.4), Math.floor((viewport.width - 320) / 2)));
   const maxBottom = Math.max(160, Math.floor(viewport.height * 0.62));
   return {
-    left: clamp(layout.left, 180, maxSide),
-    right: clamp(layout.right, 200, maxSide),
-    bottom: clamp(layout.bottom, 150, maxBottom),
+    left: clamp(layout.left, 200, maxSide),
+    right: clamp(layout.right, 240, maxSide),
+    bottom: clamp(layout.bottom, 160, maxBottom),
     catalog: clamp(layout.catalog, 120, Math.max(160, viewport.height - 280)),
     assistant: clamp(layout.assistant, 0.25, 0.75),
   };

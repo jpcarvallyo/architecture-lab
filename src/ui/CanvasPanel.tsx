@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -16,13 +16,15 @@ import { connectionError } from "../domain/connections";
 import { useLabStore } from "../store/lab-store";
 import { AddComponentDialog } from "./AddComponentDialog";
 import { ConnectionPickWhip } from "./ConnectionPickWhip";
+import { InspectorPanel } from "./InspectorPanel";
 import { LabEdge, type LabFlowEdge } from "./LabEdge";
 import { LabNode, type LabFlowNode, type LabNodeData } from "./LabNode";
 import { nodeAccessibleName, nodeMetric } from "./node-display";
+import { evidenceFreshness, evidenceIdentity } from "./workspace-evidence";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
 const edgeTypes: EdgeTypes = { lab: LabEdge };
-const FIT_VIEW = { padding: "16%", maxZoom: 1, minZoom: 0.35 } as const;
+const FIT_VIEW = { padding: 0.12, maxZoom: 1, minZoom: 0.35 } as const;
 
 function pairError(sourceId: string | null | undefined, targetId: string | null | undefined): string | null {
   if (!sourceId || !targetId) return "Drop the connection on another component";
@@ -34,12 +36,27 @@ function pairError(sourceId: string | null | undefined, targetId: string | null 
   return connectionError(source, target);
 }
 
+function useDesktop() {
+  const [desktop, setDesktop] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)");
+    const update = () => setDesktop(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return desktop;
+}
+
 function CanvasInner() {
   const architecture = useLabStore((state) => state.architecture);
   const activity = useLabStore((state) => state.activity);
   const results = useLabStore((state) => state.results);
   const activeResultId = useLabStore((state) => state.activeResultId);
+  const evidenceKeys = useLabStore((state) => state.evidenceKeys);
+  const seed = useLabStore((state) => state.seed);
   const selectedNodeId = useLabStore((state) => state.selectedNodeId);
+  const selectedEdgeId = useLabStore((state) => state.selectedEdgeId);
   const connectFromId = useLabStore((state) => state.connectFromId);
   const selectNode = useLabStore((state) => state.selectNode);
   const selectEdge = useLabStore((state) => state.selectEdge);
@@ -48,13 +65,19 @@ function CanvasInner() {
   const { fitView } = useReactFlow();
   const [notice, setNotice] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const desktop = useDesktop();
   const nodeCount = architecture.nodes.length;
   const edgeCount = architecture.edges.length;
 
+  const fit = useCallback((duration = 0) => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    void fitView({ ...FIT_VIEW, duration: reduce ? 0 : duration });
+  }, [fitView]);
+
   useEffect(() => {
-    const timer = window.setTimeout(() => fitView({ ...FIT_VIEW, duration: 200 }), 120);
+    const timer = window.setTimeout(() => fit(200), 120);
     return () => window.clearTimeout(timer);
-  }, [edgeCount, fitView, nodeCount]);
+  }, [edgeCount, fit, nodeCount]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -64,7 +87,7 @@ function CanvasInner() {
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         if (canvas.clientWidth < 40 || canvas.clientHeight < 40) return;
-        void fitView(FIT_VIEW);
+        fit();
       });
     });
     observer.observe(canvas);
@@ -72,26 +95,42 @@ function CanvasInner() {
       observer.disconnect();
       window.cancelAnimationFrame(frame);
     };
-  }, [fitView]);
+  }, [fit]);
 
   const active = results.find((result) => result.testId === activeResultId) ?? results.at(-1);
+  const stale = Boolean(active && evidenceFreshness(evidenceKeys[active.testId], evidenceIdentity(architecture, active.testId, seed)) !== "current");
   const latest = activity.at(-1);
+  const selected = architecture.nodes.find((node) => node.id === selectedNodeId) ?? null;
+  const selectedEdge = architecture.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
+  const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
+
+  const closeInspector = useCallback(() => {
+    const nodeId = useLabStore.getState().selectedNodeId;
+    const label = useLabStore.getState().architecture.nodes.find((node) => node.id === nodeId)?.label;
+    selectNode(null);
+    selectEdge(null);
+    if (!label) return;
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>(`[data-testid="node-${label}"]`)?.closest<HTMLElement>(".react-flow__node")?.focus();
+    }, 0);
+  }, [selectEdge, selectNode]);
 
   const nodes: LabFlowNode[] = useMemo(
     () =>
       architecture.nodes.map((node) => {
-        const sample = active?.simulation.nodes.find((item) => item.nodeId === node.id);
+        const nodeSample = active?.simulation.nodes.find((item) => item.nodeId === node.id);
         const mark = latest?.newNodeIds.includes(node.id) ? "new" : latest?.changedNodeIds.includes(node.id) ? "changed" : undefined;
         const data: LabNodeData = {
           label: node.label,
           componentType: node.type,
           family: catalogEntry(node.type).family,
           replicas: node.config.replicas,
-          health: sample?.health ?? "idle",
-          utilization: sample?.utilization ?? null,
-          throughput: sample?.throughput ?? null,
-          queueDepth: sample?.queueDepth ?? null,
+          health: nodeSample?.health ?? "idle",
+          utilization: nodeSample?.utilization ?? null,
+          throughput: nodeSample?.throughput ?? null,
+          queueDepth: nodeSample?.queueDepth ?? null,
           mark,
+          stale,
         };
         return {
           id: node.id,
@@ -102,7 +141,7 @@ function CanvasInner() {
           data,
         };
       }),
-    [architecture.nodes, active, selectedNodeId, latest],
+    [architecture.nodes, active, selectedNodeId, latest, stale],
   );
 
   const edges: LabFlowEdge[] = useMemo(
@@ -112,10 +151,11 @@ function CanvasInner() {
         type: "lab",
         source: edge.source,
         target: edge.target,
+        selected: edge.id === selectedEdgeId,
         label: edge.label || undefined,
         data: { kind: edge.kind, boundary: edge.boundary },
       })),
-    [architecture.edges],
+    [architecture.edges, selectedEdgeId],
   );
 
   const connectPair = (sourceId: string, targetId: string) => {
@@ -134,37 +174,8 @@ function CanvasInner() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 px-3 pb-2">
-        <AddComponentDialog />
-        <Button
-          size="sm"
-          variant={connectFromId ? "default" : "ghost"}
-          data-testid="connect-mode"
-          onClick={() => beginConnect(connectFromId ? null : selectedNodeId)}
-        >
-          {connectFromId ? "Connecting…" : "Connect"}
-        </Button>
-        <Button size="sm" variant="ghost" data-testid="fit-canvas" onClick={() => fitView(FIT_VIEW)}>
-          Fit
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          data-testid="clean-up-diagram"
-          disabled={nodeCount === 0}
-          onClick={() => {
-            dispatch({ type: "layout_diagram" });
-            window.setTimeout(() => fitView({ ...FIT_VIEW, duration: 200 }), 40);
-          }}
-        >
-          Clean up
-        </Button>
-        <span className={`truncate text-xs ${notice ? "text-amber-500" : "text-muted-foreground"}`} data-testid="connect-notice">
-          {notice ?? "Drag a handle onto another component to connect."}
-        </span>
-      </div>
-      <div ref={canvasRef} className="min-h-0 flex-1" data-testid="architecture-canvas">
+    <div className="relative flex h-full min-h-0">
+      <div ref={canvasRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden" data-testid="architecture-canvas">
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -193,9 +204,12 @@ function CanvasInner() {
               return;
             }
             selectNode(node.id);
-            if (connectFromId === null) return;
           }}
           onEdgeClick={(_, edge) => selectEdge(edge.id)}
+          onPaneClick={() => {
+            selectNode(null);
+            selectEdge(null);
+          }}
           onNodeDragStop={(_, node) => {
             dispatch({ type: "move_component", nodeId: node.id, position: node.position });
           }}
@@ -203,6 +217,42 @@ function CanvasInner() {
           <Background gap={22} size={1} color="color-mix(in oklch, var(--foreground) 12%, transparent)" />
           <Controls />
         </ReactFlow>
+      </div>
+      {desktop && (selected || selectedEdge) && (
+        <div className="w-[296px] shrink-0 overflow-auto border-l border-border bg-panel p-2">
+          <InspectorPanel node={selected} edge={selected ? null : selectedEdge} sample={sample} onClose={closeInspector} />
+        </div>
+      )}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-md border border-border bg-panel p-1">
+          <AddComponentDialog />
+          <Button
+            size="sm"
+            variant={connectFromId ? "default" : "ghost"}
+            data-testid="connect-mode"
+            onClick={() => beginConnect(connectFromId ? null : selectedNodeId)}
+          >
+            {connectFromId ? "Connecting…" : "Connect"}
+          </Button>
+          <Button size="sm" variant="ghost" data-testid="fit-canvas" onClick={() => fit(200)}>
+            Fit
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="clean-up-diagram"
+            disabled={nodeCount === 0}
+            onClick={() => {
+              dispatch({ type: "layout_diagram" });
+              window.setTimeout(() => fit(200), 40);
+            }}
+          >
+            Clean up
+          </Button>
+        </div>
+        <span className={`pointer-events-auto truncate text-xs ${notice ? "text-load" : "text-muted-foreground"}`} data-testid="connect-notice">
+          {notice ?? "Drag a handle onto another component to connect."}
+        </span>
       </div>
     </div>
   );
