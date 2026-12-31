@@ -1,4 +1,5 @@
 import { INTERVIEW_SAFE_REPLY, interviewReplyLeaksSolution } from "../src/ai/interview-guard.ts";
+import { lessonPrompt, lessonRequestBlocked, readLessonContext } from "./lesson-context.ts";
 
 const INTERVIEW_CAPABILITIES = [
   "clarify-requirements",
@@ -63,6 +64,7 @@ interface CompanionBody {
   message?: string;
   history?: Array<{ role: "user" | "assistant"; text: string }>;
   context?: {
+    kind?: string;
     mode?: string;
     reviewUnlocked?: boolean;
     capabilities?: string[];
@@ -192,13 +194,38 @@ export function createCompanionHandler(deps: HandlerDeps) {
       return { status: 400, body: { error: "Companion request was not valid JSON." } };
     }
 
+    const lesson = parsed.context?.kind === "lesson" ? readLessonContext(parsed.context) : null;
+    if (lesson && !lesson.ok) return { status: 400, body: { error: lesson.error } };
+    if (lesson?.ok) {
+      const blocked = lessonRequestBlocked(lesson.context);
+      if (blocked) return { status: 403, body: { error: blocked } };
+    }
+
     const started = deps.usage.begin(auth.principal.id, deps.now(), deps.limits);
     if (!started.ok) return { status: started.status, body: { error: started.error } };
 
-    const interview = parsed.context?.mode === "interview" && !parsed.context.reviewUnlocked;
+    const interview = !lesson && parsed.context?.mode === "interview" && !parsed.context.reviewUnlocked;
     const scenario = publicScenario(parsed.context?.scenario, interview);
     const simulation = (parsed.context?.simulation ?? []).filter((result) => result.visibility !== "hidden" || parsed.context?.reviewUnlocked);
     const capabilities = interview ? INTERVIEW_CAPABILITIES : (parsed.context?.capabilities ?? []);
+    const system = lesson?.ok
+      ? [
+          { role: "system" as const, content: lessonPrompt() },
+          { role: "system" as const, content: JSON.stringify({ facts: lesson.context.facts, concept: lesson.context.concept, step: lesson.context.step }) },
+        ]
+      : [
+          { role: "system" as const, content: interview ? interviewPrompt() : tutorPrompt() },
+          {
+            role: "system" as const,
+            content: JSON.stringify({
+              capabilities,
+              scenario,
+              architecture: parsed.context?.architecture ?? null,
+              recentDecisions: parsed.context?.recentDecisions ?? [],
+              simulation,
+            }),
+          },
+        ];
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), deps.limits.timeoutMs);
     let reply = "";
@@ -206,17 +233,7 @@ export function createCompanionHandler(deps: HandlerDeps) {
       reply = await Promise.race([
         deps.model.complete(
           [
-            { role: "system", content: interview ? interviewPrompt() : tutorPrompt() },
-            {
-              role: "system",
-              content: JSON.stringify({
-                capabilities,
-                scenario,
-                architecture: parsed.context?.architecture ?? null,
-                recentDecisions: parsed.context?.recentDecisions ?? [],
-                simulation,
-              }),
-            },
+            ...system,
             ...(parsed.history ?? []).slice(-8).map((turn) => ({ role: turn.role, content: turn.text })),
             { role: "user", content: parsed.message ?? "" },
           ],

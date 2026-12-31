@@ -180,4 +180,73 @@ describe("companion handler", () => {
     expect(response.body).toEqual({ configured: true, authorized: false });
     expect(calls).toHaveLength(0);
   });
+
+  it("answers a lesson request with the lesson prompt", async () => {
+    const { handler, calls } = setup({ reply: "The wait follows the queue." });
+    const response = await handler(post({
+      message: "Why is the wait like this?",
+      context: {
+        kind: "lesson",
+        step: "fix",
+        facts: { arrivalsPerSecond: 400, finishedCapacityPerSecond: 120 },
+        concept: {
+          title: "Backpressure",
+          constraint: "Consumers have finite completion rates.",
+          pattern: "Bound queues.",
+          tradeoff: "Shedding disappoints refused requests.",
+          whenToUse: ["Use it when producers outrun consumers."],
+          analogy: "A kitchen ticket rail.",
+          summary: "Keep producers from outrunning consumers.",
+        },
+      },
+    }, allowed));
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ reply: "The wait follows the queue." });
+    const payload = calls[0]?.messages.map((message) => message.content).join("\n") ?? "";
+    expect(payload).toContain("at most 90 words");
+    expect(payload).toContain("Use only the numbers provided");
+    expect(payload).not.toContain("You are a tutor sitting with the candidate's current architecture.");
+  });
+
+  it("refuses a malformed lesson context and does not call the provider", async () => {
+    const { handler, calls } = setup();
+    const response = await handler(post({
+      message: "Why?",
+      context: { kind: "lesson", step: "fix", draft: "my explanation" },
+    }, allowed));
+    expect(response.status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses a Predict lesson request and does not call the provider", async () => {
+    const { handler, calls } = setup();
+    const response = await handler(post({
+      message: "What happens?",
+      context: {
+        kind: "lesson",
+        step: "predict",
+        facts: { arrivalsPerSecond: 400 },
+        concept: {
+          title: "Backpressure",
+          constraint: "Consumers have finite completion rates.",
+          pattern: "Bound queues.",
+          tradeoff: "Shedding disappoints refused requests.",
+          whenToUse: ["Use it when producers outrun consumers."],
+          analogy: "A kitchen ticket rail.",
+          summary: "Keep producers from outrunning consumers.",
+        },
+      },
+    }, allowed));
+    expect(response.status).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps Companion requests on the existing tutor prompt", async () => {
+    const { handler, calls } = setup();
+    const response = await handler(post({ message: "Does this make sense?", context: { mode: "tutor" } }, allowed));
+    expect(response.status).toBe(200);
+    const payload = calls[0]?.messages.map((message) => message.content).join("\n") ?? "";
+    expect(payload).toContain("You are a tutor sitting with the candidate's current architecture.");
+    expect(payload).not.toContain("at most 90 words");
+  });
 });

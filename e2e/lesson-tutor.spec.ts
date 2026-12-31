@@ -85,6 +85,16 @@ test("an unknown question offline shows the miss text and sends no request", asy
   expect(posts).toEqual([]);
 });
 
+test("Predict sends no model request for an unknown question", async ({ page }) => {
+  const posts = companionPosts(page);
+  await openLesson(page);
+  await openTutor(page);
+  await page.getByTestId("lesson-tutor-input").fill("who invented queues?");
+  await page.getByTestId("lesson-tutor-ask").click();
+  await expect(page.getByText("I can’t answer that one without a model connected.")).toBeVisible();
+  expect(posts).toEqual([]);
+});
+
 test("a locked interview shows no tutor and sends no request", async ({ page }) => {
   const posts = companionPosts(page);
   await openLesson(page);

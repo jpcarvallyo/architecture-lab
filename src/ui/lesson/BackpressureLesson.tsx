@@ -2,17 +2,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { modelCompanionAvailable, requestLessonReply } from "../../ai/companion-client";
 import { TRACK_LABEL, conceptById } from "../../concepts/library";
 import { BACKPRESSURE } from "../../learning/backpressure-lesson";
 import { hasGuess, shapeGuess, type GuessShape } from "../../learning/guess";
 import { fixChartMax } from "../../learning/lab-display";
 import {
+  MODEL_MISS,
   OFFLINE_MISS,
   answerFor,
   describeScreen,
   matchQuestion,
   questionsFor,
+  screenFacts,
   stampFor,
+  tutorAllowsModel,
   type TutorScreen,
 } from "../../learning/lesson-tutor";
 import { loadProgress, saveProgress } from "../../learning/learning-db";
@@ -70,6 +74,8 @@ export function BackpressureLesson({
   const startScenario = useLabStore((state) => state.startScenario);
   const interviewLocked = useLabStore((state) => state.interviewLocked);
   const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
+  const modelOptIn = useLabStore((state) => state.modelOptIn);
+  const setModelOptIn = useLabStore((state) => state.setModelOptIn);
   const setView = useLabStore((state) => state.setView);
   const reducedMotion = usePrefersReducedMotion();
   const [progress, setProgress] = useState<LessonProgress>(() => emptyProgress(BACKPRESSURE.conceptId));
@@ -86,12 +92,18 @@ export function BackpressureLesson({
   const [tutorOpen, setTutorOpen] = useState(false);
   const [tutorTurns, setTutorTurns] = useState<TutorTurn[]>([]);
   const [tutorDraft, setTutorDraft] = useState("");
+  const [tutorThinking, setTutorThinking] = useState(false);
+  const [modelAvailable, setModelAvailable] = useState(false);
   const tutorButtonRef = useRef<HTMLButtonElement>(null);
   const tutorSeq = useRef(0);
   const progressRef = useRef(progress);
   const explanationTimer = useRef<number>(0);
   const loadedRef = useRef(false);
   const interviewClosed = interviewLocked && !reviewUnlocked;
+
+  useEffect(() => {
+    void modelCompanionAvailable().then(setModelAvailable);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -254,16 +266,64 @@ export function BackpressureLesson({
 
   const askTutor = (raw: string) => {
     const question = raw.trim();
-    if (!question || interviewClosed) return;
-    const matched = matchQuestion(question, tutorScreen);
+    if (!question || interviewClosed || tutorThinking) return;
+    const screen = tutorScreen;
+    const matched = matchQuestion(question, screen);
     if (matched) {
-      const asked = questionsFor(tutorScreen).find((item) => item.id === matched)?.text ?? question;
-      pushTutorTurn(asked, tutorScreen, answerFor(matched, tutorScreen));
+      const asked = questionsFor(screen).find((item) => item.id === matched)?.text ?? question;
+      pushTutorTurn(asked, screen, answerFor(matched, screen));
       setTutorDraft("");
       return;
     }
-    pushTutorTurn(question, tutorScreen, { text: OFFLINE_MISS });
-    setTutorDraft("");
+    const canModel = modelAvailable && modelOptIn && tutorAllowsModel(screen);
+    if (!canModel) {
+      pushTutorTurn(question, screen, { text: OFFLINE_MISS });
+      setTutorDraft("");
+      return;
+    }
+    setTutorThinking(true);
+    const history = tutorTurns.flatMap((turn) => [
+      { role: "user" as const, text: turn.question },
+      { role: "assistant" as const, text: turn.answer },
+    ]);
+    void requestLessonReply({
+      message: question,
+      history,
+      context: {
+        kind: "lesson",
+        step: screen.step,
+        facts: screenFacts(screen) as Record<string, unknown>,
+        concept: {
+          title: concept.title,
+          constraint: concept.constraint,
+          pattern: concept.pattern,
+          tradeoff: concept.tradeoff,
+          whenToUse: concept.whenToUse,
+          analogy: concept.analogy,
+          summary: concept.summary,
+        },
+        interviewLocked: interviewClosed,
+        watchDone: Boolean(screen.watchDone),
+        pickedRight: Boolean(screen.pickedRight),
+      },
+    }).then((reply) => {
+      const latest = useLabStore.getState();
+      if (latest.interviewLocked && !latest.reviewUnlocked) {
+        setTutorThinking(false);
+        return;
+      }
+      if (!reply) {
+        pushTutorTurn(question, screen, { text: MODEL_MISS });
+        setTutorThinking(false);
+        return;
+      }
+      pushTutorTurn(question, screen, { text: reply.replace(/<[^>]+>/g, "") });
+      setTutorDraft("");
+      setTutorThinking(false);
+    }).catch(() => {
+      pushTutorTurn(question, screen, { text: MODEL_MISS });
+      setTutorThinking(false);
+    });
   };
 
   return (
@@ -286,12 +346,15 @@ export function BackpressureLesson({
           turns={tutorTurns}
           suggestions={questionsFor(tutorScreen)}
           draft={tutorDraft}
-          thinking={false}
+          thinking={tutorThinking}
           showButtons={step === "fix"}
+          modelAvailable={modelAvailable}
+          modelOptIn={modelOptIn}
           onDraft={setTutorDraft}
           onAsk={() => askTutor(tutorDraft)}
           onSuggest={(text) => askTutor(text)}
           onShow={(partial) => changeSettings({ ...settings, ...partial })}
+          onModelOptIn={setModelOptIn}
         />
       )}
       instructions={(
