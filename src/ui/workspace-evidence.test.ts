@@ -24,6 +24,7 @@ import {
   progressStep,
   publicTestsReady,
   requirementVerdict,
+  restoreActiveResultId,
   selectedOutcome,
 } from "./workspace-evidence";
 import { cleanArchitectureLayout } from "../domain/layout";
@@ -147,6 +148,23 @@ describe("requirement verdicts", () => {
     expect(failed.text).not.toMatch(/p95Ms|constraint missing|one of:/);
     expect(failed.tone).toBe("fail");
 
+    const closeMiss = {
+      ...peak,
+      checks: peak.checks.map((check) => (
+        check.actual.startsWith("p95Ms")
+          ? { ...check, actual: "p95Ms = 2501", expected: "p95Ms <= 2500", passed: false }
+          : { ...check, passed: true }
+      )),
+    };
+    const closeVerdict = requirementVerdict({
+      requirementId: closeMiss.checks.find((check) => check.actual.startsWith("p95Ms"))?.requirementId ?? "dp-peak",
+      publicTests: scenario.publicTests,
+      results: [closeMiss],
+      freshnessByTest: { "dp-peak": "current" },
+    });
+    expect(closeVerdict.text).not.toContain("p95 2.5 s, limit 2.5 s");
+    expect(closeVerdict.text).toMatch(/2\.501 s|2501 ms/);
+
     const passing = publicOutcome("document-processing", fixture("document-processing-4-workers"), "dp-peak").outcome;
     expect(requirementVerdict({
       requirementId: "dp-peak",
@@ -248,6 +266,21 @@ describe("describeOutcome", () => {
     expect(described.body).not.toMatch(/p95Ms|constraint missing|one of:/);
   });
 
+  it("keeps a 2501 ms failure distinguishable in the outcome summary", () => {
+    const { scenario, outcome } = publicOutcome("document-processing", fixture("document-processing-4-workers"), "dp-peak");
+    const p95Check = outcome.checks.find((check) => check.actual.startsWith("p95Ms"));
+    if (!p95Check) throw new Error("p95 check");
+    const failed = {
+      ...outcome,
+      passed: false,
+      simulation: { ...outcome.simulation, p95Ms: 2501 },
+      checks: [{ ...p95Check, actual: "p95Ms = 2501", expected: "p95Ms <= 2500", passed: false }],
+    };
+    const described = describeOutcome(failed, scenario);
+    expect(described.body).not.toContain("p95 2.5 s, limit 2.5 s");
+    expect(described.body).toMatch(/2\.501 s|2501 ms/);
+  });
+
   it("does not claim every allOf type is absent when the check is only partly satisfied", () => {
     const scenario = getScenario("document-processing");
     if (!scenario) throw new Error("document-processing");
@@ -325,6 +358,35 @@ describe("selected evidence", () => {
     expect(selectedOutcome([peak], "dp-normal")).toBeUndefined();
     expect(selectedOutcome([peak], null)?.testId).toBe(peak.testId);
     expect(selectedOutcome([peak], peak.testId)?.testId).toBe(peak.testId);
+  });
+
+  it("restores an unrun public test selection from the scenario's permitted ids", () => {
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const architecture = fixture("document-processing-4-workers");
+    const normal = evaluateScenarioTest(scenario, architecture, scenario.publicTests[0], 42);
+    expect(restoreActiveResultId({
+      savedId: "dp-peak",
+      results: [normal],
+      publicTestIds: scenario.publicTests.map((test) => test.id),
+      hiddenTestIds: scenario.hiddenTests.map((test) => test.id),
+      reportPresent: false,
+    })).toBe("dp-peak");
+    expect(selectedOutcome([normal], "dp-peak")).toBeUndefined();
+  });
+
+  it("does not restore a hidden test selection before a report exists", () => {
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const architecture = fixture("document-processing-4-workers");
+    const normal = evaluateScenarioTest(scenario, architecture, scenario.publicTests[0], 42);
+    expect(restoreActiveResultId({
+      savedId: scenario.hiddenTests[0]?.id,
+      results: [normal],
+      publicTestIds: scenario.publicTests.map((test) => test.id),
+      hiddenTestIds: scenario.hiddenTests.map((test) => test.id),
+      reportPresent: false,
+    })).toBe(normal.testId);
   });
 });
 

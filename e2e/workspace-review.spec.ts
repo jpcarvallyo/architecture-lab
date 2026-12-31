@@ -112,3 +112,20 @@ test("the selected test tab survives a reload", async ({ page }) => {
   await expect(page.getByTestId("test-outcome")).toBeVisible();
   await expect(page.getByTestId("test-tab-dp-normal")).toHaveAttribute("aria-pressed", "true");
 });
+
+test("an unrun selected public test stays selected after reload", async ({ page }) => {
+  await reset(page);
+  await page.getByTestId("start-document-processing").click();
+  await buildWorkers(page);
+  await page.getByTestId("run-dp-normal").click();
+  await expect(page.getByTestId("test-outcome")).toContainText("Normal load");
+  await page.getByTestId("test-tab-dp-peak").click();
+  await expect(page.getByTestId("test-tab-dp-peak")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("unrun-selection")).toContainText("Peak load has not been run");
+  await expect(page.getByTestId("test-outcome")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("test-tab-dp-peak")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("unrun-selection")).toContainText("Peak load has not been run");
+  await expect(page.getByTestId("test-outcome")).toHaveCount(0);
+  await expect(page.getByText("Normal load holds")).toHaveCount(0);
+});

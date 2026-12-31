@@ -45,21 +45,55 @@ interface ParsedMetric {
   value: number;
 }
 
-function trimNumber(value: number): string {
+function trimPlaces(value: number, places: number): string {
   if (!Number.isFinite(value)) return "Never";
-  const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  const rounded = Number(value.toFixed(places));
+  if (Number.isInteger(rounded)) return String(rounded);
+  return rounded.toFixed(places).replace(/0+$/, "").replace(/\.$/, "");
 }
 
-export function formatP95(ms: number): string {
-  if (!Number.isFinite(ms)) return "Never";
-  if (ms < 1000) return `${trimNumber(ms)} ms`;
+function formatP95Places(ms: number, places: number): string {
+  if (ms < 1000) return `${trimPlaces(ms, places)} ms`;
   const seconds = ms / 1000;
-  if (seconds < 60) return `${trimNumber(seconds)} s`;
+  const shownSeconds = Number(seconds.toFixed(places));
+  if (shownSeconds < 60) return `${trimPlaces(seconds, places)} s`;
   const minutes = Math.floor(seconds / 60);
-  const remainder = Math.round((seconds - minutes * 60) * 10) / 10;
-  if (remainder === 0) return `${minutes} min`;
-  return `${minutes} min ${trimNumber(remainder)} s`;
+  const remainder = seconds - minutes * 60;
+  const shownRemainder = Number(remainder.toFixed(places));
+  if (shownRemainder === 0) return `${minutes} min`;
+  return `${minutes} min ${trimPlaces(remainder, places)} s`;
+}
+
+function parseShownP95(shown: string): number | null {
+  const minutes = shown.match(/^(\d+) min(?: (\d+(?:\.\d+)?) s)?$/);
+  if (minutes) return (Number(minutes[1]) * 60 + Number(minutes[2] ?? 0)) * 1000;
+  const seconds = shown.match(/^(\d+(?:\.\d+)?) s$/);
+  if (seconds) return Number(seconds[1]) * 1000;
+  const millis = shown.match(/^(\d+(?:\.\d+)?) ms$/);
+  if (millis) return Number(millis[1]);
+  return null;
+}
+
+function p95HidesValue(ms: number, shown: string): boolean {
+  if (shown === "60 s" || shown.endsWith(" 60 s")) return true;
+  const parsed = parseShownP95(shown);
+  return parsed === null || Math.abs(parsed - ms) > 1e-6;
+}
+
+function formatP95Stable(ms: number): string {
+  if (!Number.isFinite(ms)) return "Never";
+  for (let places = 1; places <= 6; places += 1) {
+    const shown = formatP95Places(ms, places);
+    if (!p95HidesValue(ms, shown)) return shown;
+  }
+  return `${ms} ms`;
+}
+
+export function formatP95(ms: number, peer?: number): string {
+  const shown = formatP95Stable(ms);
+  if (peer === undefined || peer === ms || !Number.isFinite(peer)) return shown;
+  if (shown !== formatP95Stable(peer)) return shown;
+  return `${ms} ms`;
 }
 
 function percentPlaces(value: number, peer: number | undefined, failedApart: boolean): number {
@@ -82,7 +116,7 @@ function formatPercent(value: number, places: number): string {
 function formatNumber(metric: string, value: number, peer?: number, failedApart = false): string {
   if (!Number.isFinite(value)) return "Never";
   if (PERCENT_METRICS.has(metric)) return formatPercent(value, percentPlaces(value, peer, failedApart));
-  if (metric === "p95Ms") return formatP95(value);
+  if (metric === "p95Ms") return formatP95(value, failedApart ? peer : undefined);
   const unit = METRIC_UNITS[metric] ?? "";
   return `${value}${unit}`;
 }
