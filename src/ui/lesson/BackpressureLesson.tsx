@@ -46,9 +46,15 @@ const SHAPES: Array<{ id: GuessShape; label: string }> = [
 export function BackpressureLesson({
   onBack,
   onOpen,
+  reference = false,
+  onReference,
+  onCloseReference,
 }: {
   onBack: () => void;
   onOpen: (id: string) => void;
+  reference?: boolean;
+  onReference?: () => void;
+  onCloseReference?: () => void;
 }) {
   const concept = conceptById(BACKPRESSURE.conceptId);
   const startScenario = useLabStore((state) => state.startScenario);
@@ -59,7 +65,8 @@ export function BackpressureLesson({
   const [progress, setProgress] = useState<LessonProgress>(() => emptyProgress(BACKPRESSURE.conceptId));
   const [ready, setReady] = useState(false);
   const [step, setStep] = useState<LessonStep>("predict");
-  const [reference, setReference] = useState(false);
+  const [localReference, setLocalReference] = useState(false);
+  const showingReference = onReference ? reference : localReference;
   const [settings, setSettings] = useState<QueueSettings>(START);
   const [playhead, setPlayhead] = useState(0);
   const [watchDone, setWatchDone] = useState(false);
@@ -157,11 +164,11 @@ export function BackpressureLesson({
     return <p className="px-4 py-6 text-sm text-muted-foreground">Opening the lesson…</p>;
   }
 
-  if (reference) {
+  if (showingReference) {
     return (
       <ConceptHandbook
         concept={concept}
-        onBack={() => setReference(false)}
+        onBack={() => (onCloseReference ? onCloseReference() : setLocalReference(false))}
         backLabel="Back to the lesson"
         onOpen={onOpen}
         extraActions={<Button variant="ghost" onClick={onBack}>Concept library</Button>}
@@ -213,7 +220,7 @@ export function BackpressureLesson({
       furthestStep={progress.furthestStep}
       heading={heading}
       onStep={goTo}
-      onReference={() => setReference(true)}
+      onReference={() => (onReference ? onReference() : setLocalReference(true))}
       onBack={onBack}
       instructions={(
         <Instructions

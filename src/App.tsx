@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   CommandDialog,
@@ -8,6 +8,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
+import { openConceptLibrary, parseConceptPath, writePath } from "./concepts/routes";
 import { loadModelOptIn, loadTheme, saveTheme } from "./persistence/db";
 import { useLabStore } from "./store/lab-store";
 import { ConceptsView, ProgressView } from "./ui/ProgressView";
@@ -28,13 +29,42 @@ export default function App() {
   const refreshAttempts = useLabStore((state) => state.refreshAttempts);
   const restoreSession = useLabStore((state) => state.restoreSession);
   const setModelOptIn = useLabStore((state) => state.setModelOptIn);
+  const [sessionReady, setSessionReady] = useState(false);
 
   useEffect(() => {
     void loadTheme().then((saved) => setTheme(saved));
     void loadModelOptIn().then((saved) => setModelOptIn(saved));
     void refreshAttempts();
-    void restoreSession();
+    void restoreSession().then(() => {
+      if (parseConceptPath(window.location.pathname).kind !== "none") {
+        useLabStore.getState().setView("concepts");
+      }
+      setSessionReady(true);
+    });
   }, [refreshAttempts, restoreSession, setModelOptIn, setTheme]);
+
+  useEffect(() => {
+    if (!sessionReady) return;
+    if (view === "concepts") {
+      if (parseConceptPath(window.location.pathname).kind === "none") writePath("/concepts");
+      return;
+    }
+    if (window.location.pathname !== "/") writePath("/");
+  }, [sessionReady, view]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const route = parseConceptPath(window.location.pathname);
+      if (route.kind !== "none") {
+        setView("concepts");
+        return;
+      }
+      const state = useLabStore.getState();
+      if (state.view === "concepts") setView(state.attemptId ? "workspace" : "dashboard");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [setView]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -69,7 +99,7 @@ export default function App() {
           </button>
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
             <Button size="sm" variant="ghost" onClick={() => setView("progress")}>Progress</Button>
-            <Button size="sm" variant="ghost" onClick={() => setView("concepts")}>Concepts</Button>
+            <Button size="sm" variant="ghost" onClick={() => { openConceptLibrary(); setView("concepts"); }}>Concepts</Button>
             <Button size="sm" variant="ghost" data-testid="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
               {theme === "dark" ? "Light" : "Dark"}
             </Button>
@@ -81,7 +111,7 @@ export default function App() {
       {view === "workspace" && <Workspace />}
       {view === "report" && <ReportView />}
       {view === "progress" && <ProgressView />}
-      {view === "concepts" && <ConceptsView />}
+      {view === "concepts" && sessionReady && <ConceptsView />}
       <CommandDialog open={paletteOpen} onOpenChange={setPaletteOpen}>
         <CommandInput placeholder="Jump to a view or undo" />
         <CommandList>
@@ -91,7 +121,7 @@ export default function App() {
             <CommandItem onSelect={() => { undo(); setPaletteOpen(false); }}>Undo</CommandItem>
             <CommandItem onSelect={() => { redo(); setPaletteOpen(false); }}>Redo</CommandItem>
             <CommandItem onSelect={() => { setView("progress"); setPaletteOpen(false); }}>Progress</CommandItem>
-            <CommandItem onSelect={() => { setView("concepts"); setPaletteOpen(false); }}>Concepts</CommandItem>
+            <CommandItem onSelect={() => { openConceptLibrary(); setView("concepts"); setPaletteOpen(false); }}>Concepts</CommandItem>
           </CommandGroup>
         </CommandList>
       </CommandDialog>

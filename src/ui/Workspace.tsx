@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { openConceptLibrary } from "../concepts/routes";
 import { suggestedPrompts } from "../domain/activity";
 import { getScenario } from "../scenarios/catalog";
 import { useLabStore } from "../store/lab-store";
@@ -269,7 +270,7 @@ export function Workspace() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => store.setView("progress")}>Progress</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => store.setView("concepts")}>Concepts</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => { openConceptLibrary(); store.setView("concepts"); }}>Concepts</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

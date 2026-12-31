@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { conceptPagesOpen } from "../concepts/access";
 import { CONCEPTS, TRACK_LABEL, conceptById, type ConceptTrack } from "../concepts/library";
+import { CONCEPT_ROUTE_EVENT, conceptPath, parseConceptPath, writePath, type ConceptRoute } from "../concepts/routes";
 import { BACKPRESSURE } from "../learning/backpressure-lesson";
 import { useLabStore } from "../store/lab-store";
 import { BackpressureLesson } from "./lesson/BackpressureLesson";
@@ -9,20 +10,46 @@ import { ConceptHandbook } from "./ConceptHandbook";
 
 const TRACKS: ConceptTrack[] = ["distributed", "agentic", "frontend"];
 
+function currentRoute(): ConceptRoute {
+  if (typeof window === "undefined") return { kind: "library" };
+  const parsed = parseConceptPath(window.location.pathname);
+  return parsed.kind === "none" ? { kind: "library" } : parsed;
+}
+
 export function ConceptsView() {
   const setView = useLabStore((state) => state.setView);
   const interviewLocked = useLabStore((state) => state.interviewLocked);
   const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [route, setRoute] = useState<ConceptRoute>(currentRoute);
   const [track, setTrack] = useState<ConceptTrack | "all">("all");
   const open = conceptPagesOpen(interviewLocked, reviewUnlocked);
+  const selectedId = route.kind === "concept" ? route.id : null;
   const selected = selectedId ? conceptById(selectedId) : undefined;
+  const lessonOpen = open && selectedId === BACKPRESSURE.conceptId;
+  const [lessonHeld, setLessonHeld] = useState(lessonOpen);
+  if (lessonOpen && !lessonHeld) setLessonHeld(true);
+  if (!lessonOpen && selectedId !== BACKPRESSURE.conceptId && lessonHeld) setLessonHeld(false);
   const visible = useMemo(
     () => CONCEPTS.filter((concept) => track === "all" || concept.track === track),
     [track],
   );
 
-  if (!open && selectedId !== BACKPRESSURE.conceptId) {
+  useEffect(() => {
+    const sync = () => setRoute(currentRoute());
+    window.addEventListener("popstate", sync);
+    window.addEventListener(CONCEPT_ROUTE_EVENT, sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener(CONCEPT_ROUTE_EVENT, sync);
+    };
+  }, []);
+
+  const go = (next: Exclude<ConceptRoute, { kind: "none" }>, mode: "push" | "replace" = "push") => {
+    writePath(conceptPath(next), mode);
+    setRoute(next);
+  };
+
+  if (!open && !(lessonHeld && selectedId === BACKPRESSURE.conceptId)) {
     return (
       <main className="mx-auto max-w-4xl px-4 py-6" data-testid="concept-library-locked">
         <Button variant="ghost" onClick={() => setView("workspace")}>Return to attempt</Button>
@@ -34,22 +61,20 @@ export function ConceptsView() {
     );
   }
 
-  if (selectedId && !selected) {
+  if (selected?.id === BACKPRESSURE.conceptId) {
     return (
-      <main className="mx-auto max-w-4xl px-4 py-6" data-testid="concept-page-error">
-        <Button variant="ghost" onClick={() => setSelectedId(null)}>Concept library</Button>
-        <h1 className="mt-2 text-2xl font-semibold">Concept not found</h1>
-        <p className="mt-3 text-sm text-muted-foreground">That library entry is missing. Return to the list and choose another concept.</p>
-      </main>
+      <BackpressureLesson
+        reference={route.kind === "concept" && route.reference}
+        onReference={() => go({ kind: "concept", id: selected.id, reference: true })}
+        onCloseReference={() => go({ kind: "concept", id: selected.id, reference: false })}
+        onBack={() => go({ kind: "library" })}
+        onOpen={(id) => go({ kind: "concept", id, reference: false })}
+      />
     );
   }
 
-  if (selected?.id === BACKPRESSURE.conceptId) {
-    return <BackpressureLesson onBack={() => setSelectedId(null)} onOpen={setSelectedId} />;
-  }
-
   if (selected) {
-    return <ConceptHandbook concept={selected} onBack={() => setSelectedId(null)} onOpen={setSelectedId} />;
+    return <ConceptHandbook concept={selected} onBack={() => go({ kind: "library" })} onOpen={(id) => go({ kind: "concept", id, reference: false })} />;
   }
 
   return (
@@ -79,7 +104,7 @@ export function ConceptsView() {
                     type="button"
                     data-testid={`concept-open-${concept.id}`}
                     className="flex w-full flex-col gap-1 px-2 py-3 text-left hover:bg-muted focus-visible:bg-muted"
-                    onClick={() => setSelectedId(concept.id)}
+                    onClick={() => go({ kind: "concept", id: concept.id, reference: false })}
                   >
                     <span className="flex items-baseline justify-between gap-3">
                       <span className="text-sm font-medium">{concept.title}</span>

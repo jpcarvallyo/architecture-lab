@@ -22,6 +22,7 @@ import { evaluateScenarioTest, type TestOutcome } from "../grading/evaluate";
 import { evidenceIdentity, mergePublicRun } from "../ui/workspace-evidence";
 import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
+import { parseConceptPath } from "../concepts/routes";
 import { getScenario } from "../scenarios/catalog";
 import type { Scenario } from "../scenarios/types";
 import { createId } from "../domain/ids";
@@ -208,7 +209,7 @@ function drillArchitecture(scenarioId: string): Architecture {
 }
 
 export const useLabStore = create<LabState>((set, get) => ({
-  view: "dashboard",
+  view: typeof window !== "undefined" && parseConceptPath(window.location.pathname).kind !== "none" ? "concepts" : "dashboard",
   theme: "dark",
   mode: "guided",
   scenarioId: null,
@@ -360,8 +361,9 @@ export const useLabStore = create<LabState>((set, get) => ({
         .filter((attempt) => !attempt.completedAt && !attempt.abandonedAt)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     if (!open) return;
+    const conceptRoute = typeof window !== "undefined" && window.location.pathname.startsWith("/concepts");
     set({
-      view: open.report ? "report" : "workspace",
+      view: conceptRoute ? "concepts" : (open.report ? "report" : "workspace"),
       mode: open.mode,
       scenarioId: open.scenarioId,
       architecture: open.architecture,
