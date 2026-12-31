@@ -1,0 +1,778 @@
+import { createRng } from "../rng";
+import type { FaultInjection, Workload } from "../types";
+import type { Track } from "../../domain/types";
+import { effectiveHitRate, nodeCapacityPerSec, proportionalGrants, tickCapacity } from "./capacity";
+import { reachableNodeIds } from "./compile";
+import {
+  CONSERVATION_EPSILON,
+  MAX_HOPS,
+  MAX_PARCELS_PER_RUN,
+  MAX_PARCELS_PER_TICK,
+  TICK_SEC,
+  type CapacityGrant,
+  type CohortLatency,
+  type CompiledEdge,
+  type CompiledGraph,
+  type CompiledNode,
+  type ConservationReport,
+  type SimulationDiagnostic,
+  type TrafficClass,
+} from "./types";
+
+interface Cohort {
+  causationId: string;
+  parentCausationId: string | null;
+  child: boolean;
+  attempt: number;
+  trafficClass: TrafficClass;
+  amount: number;
+  serviceMs: number;
+  queueWaitMs: number;
+  ingressTick: number;
+  hops: number;
+  availableTick: number;
+  availableMicrostep: number;
+  sawAsync: boolean;
+}
+
+interface Origin {
+  causationId: string;
+  amount: number;
+  accepted: boolean;
+  completed: boolean;
+  failed: boolean;
+  child: boolean;
+  parentCausationId: string | null;
+  expectedChildren: number;
+  finishedChildren: number;
+  failedChildren: number;
+  maxChildLatency: number;
+  latencyMs: number;
+  sawAsync: boolean;
+}
+
+interface NodeStat {
+  offered: number;
+  processed: number;
+  errors: number;
+  queue: number;
+  latencyMs: number;
+}
+
+export interface RuntimeReport {
+  diagnostics: SimulationDiagnostic[];
+  conservation: ConservationReport;
+  grants: CapacityGrant[];
+  cohortLatencies: CohortLatency[];
+  origins: Origin[];
+  nodeStats: Map<string, NodeStat>;
+  timeline: Array<{ t: number; throughput: number; p95Ms: number; errorRate: number; queueDepth: number; utilization: number }>;
+  dataLoss: number;
+  redeliveredWork: number;
+  databaseDemand: number;
+  reads: number;
+  staleReads: number;
+  queueDepthPeak: number;
+  notes: string[];
+  durationSec: number;
+}
+
+function edgeBetween(graph: CompiledGraph, source: string, target: string): CompiledEdge | undefined {
+  return graph.edges.find((edge) => edge.source === source && edge.target === target);
+}
+
+function hashRoll(seed: number, key: string): number {
+  let hash = seed >>> 0;
+  for (let i = 0; i < key.length; i += 1) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619) >>> 0;
+  return (hash % 10000) / 10000;
+}
+
+function emptyConservation(): ConservationReport {
+  return {
+    openingOutstanding: 0,
+    ingress: 0,
+    closingOutstanding: 0,
+    successes: 0,
+    failures: 0,
+    maxAbsError: 0,
+    childOpeningOutstanding: 0,
+    childIngress: 0,
+    childClosingOutstanding: 0,
+    childSuccesses: 0,
+    childFailures: 0,
+    childMaxAbsError: 0,
+  };
+}
+
+function ledgerOutstanding(origins: Origin[], child: boolean): number {
+  return origins.filter((origin) => origin.child === child && !origin.completed && !origin.failed).reduce((sum, origin) => sum + origin.amount, 0);
+}
+
+function cloneCohort(cohort: Cohort, amount: number): Cohort {
+  return { ...cohort, amount };
+}
+
+export function runCompiledGraph(
+  graph: CompiledGraph,
+  workload: Workload,
+  fault: FaultInjection,
+  seed: number,
+  track: Track,
+): RuntimeReport {
+  const rng = createRng(seed);
+  void rng;
+  const duration = Math.max(5, workload.durationSec);
+  const ticks = Math.round(duration / TICK_SEC);
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  const live = reachableNodeIds(graph);
+  const inboxes = new Map<string, Cohort[]>();
+  for (const node of graph.nodes) inboxes.set(node.id, []);
+  const origins: Origin[] = [];
+  const grants: CapacityGrant[] = [];
+  const cohortLatencies: CohortLatency[] = [];
+  const diagnostics: SimulationDiagnostic[] = [];
+  const notes: string[] = [];
+  const nodeStats = new Map<string, NodeStat>();
+  for (const node of graph.nodes) {
+    nodeStats.set(node.id, { offered: 0, processed: 0, errors: 0, queue: 0, latencyMs: node.config.processingMs });
+  }
+  const downUntil = new Map<string, number>();
+  const timeline: RuntimeReport["timeline"] = [];
+  let parcelsRun = 0;
+  let dataLoss = 0;
+  let redeliveredWork = 0;
+  let databaseDemand = 0;
+  let reads = 0;
+  let staleReads = 0;
+  let queueDepthPeak = 0;
+  let causationSeq = 0;
+  const conservation = emptyConservation();
+
+  const failAmount = (cohort: Cohort, reason: string) => {
+    const origin = origins.find((item) => item.causationId === cohort.causationId);
+    if (origin && !origin.completed && !origin.failed) {
+      origin.failed = true;
+      if (origin.child) notifyParent(origin);
+    }
+    void reason;
+  };
+
+  // cohorts do not store nodeId; failure accounting uses the inbox node at the call site
+  const markFailure = (cohort: Cohort) => {
+    failAmount(cohort, "terminal");
+  };
+
+  const notifyParent = (origin: Origin) => {
+    const parent = origin.parentCausationId ? origins.find((item) => item.causationId === origin.parentCausationId) : undefined;
+    if (!parent || parent.completed || parent.failed) return;
+    parent.finishedChildren += 1;
+    if (origin.failed) parent.failedChildren += 1;
+    parent.maxChildLatency = Math.max(parent.maxChildLatency, origin.latencyMs);
+    if (parent.failedChildren > 0) {
+      parent.failed = true;
+      notifyParent(parent);
+      return;
+    }
+    if (parent.finishedChildren >= parent.expectedChildren && parent.expectedChildren > 0) {
+      parent.completed = true;
+      parent.latencyMs = parent.maxChildLatency;
+      cohortLatencies.push({ causationId: parent.causationId, latencyMs: parent.latencyMs, amount: parent.amount });
+      notifyParent(parent);
+    }
+  };
+
+  const markSuccess = (cohort: Cohort) => {
+    const origin = origins.find((item) => item.causationId === cohort.causationId);
+    if (!origin || origin.completed || origin.failed) return;
+    if (origin.expectedChildren > 0) return;
+    origin.latencyMs = cohort.serviceMs + cohort.queueWaitMs;
+    origin.completed = true;
+    cohortLatencies.push({ causationId: origin.causationId, latencyMs: origin.latencyMs, amount: origin.amount });
+    if (origin.child) notifyParent(origin);
+  };
+
+  const enqueue = (nodeId: string, cohort: Cohort) => {
+    const inbox = inboxes.get(nodeId);
+    if (!inbox) return;
+    inbox.push(cohort);
+    parcelsRun += 1;
+  };
+
+  const deliver = (source: CompiledNode, targetId: string, cohort: Cohort, tick: number, microstep: number) => {
+    const edge = edgeBetween(graph, source.id, targetId);
+    const next = cloneCohort(cohort, cohort.amount);
+    next.hops += 1;
+    if (next.hops > MAX_HOPS) {
+      markFailure(next);
+      notes.push("hop-budget-exceeded");
+      return;
+    }
+    if (edge?.kind === "async") {
+      next.sawAsync = true;
+      next.availableTick = tick + 1;
+      next.availableMicrostep = 0;
+    } else if (microstep + 1 < graph.nodeCount) {
+      next.availableTick = tick;
+      next.availableMicrostep = microstep + 1;
+    } else {
+      next.availableTick = tick + 1;
+      next.availableMicrostep = 0;
+    }
+    enqueue(targetId, next);
+  };
+
+  for (let tick = 0; tick < ticks; tick += 1) {
+    const now = tick * TICK_SEC;
+    let parcelsTick = 0;
+    const opening = ledgerOutstanding(origins, false);
+    const childOpening = ledgerOutstanding(origins, true);
+    let tickIngress = 0;
+    let childIngress = 0;
+    const successBefore = origins.filter((origin) => !origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0);
+    const failBefore = origins.filter((origin) => !origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0);
+    const childSuccessBefore = origins.filter((origin) => origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0);
+    const childFailBefore = origins.filter((origin) => origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0);
+
+    if (fault.kind === "primary-failure" && now + 1e-9 >= fault.atSec) {
+      for (const node of graph.nodes) {
+        if (node.type !== "postgres" && node.type !== "sharded-db") continue;
+        const standbyEdge = graph.edges.find((edge) => edge.source === node.id && nodes.get(edge.target)?.type === "db-standby");
+        const standby = standbyEdge ? nodes.get(standbyEdge.target) : undefined;
+        const failover = standby ? Math.max(1, standby.config.failoverSec || 8) : Number.POSITIVE_INFINITY;
+        downUntil.set(node.id, fault.atSec + failover);
+      }
+    }
+    if (fault.kind === "worker-failure" && now + 1e-9 >= fault.atSec && now < fault.atSec + 6) {
+      for (const node of graph.nodes) {
+        if (node.type === "worker" || node.type === "agent-harness") downUntil.set(node.id, fault.atSec + 6);
+      }
+    }
+
+    const remaining = new Map<string, number>();
+    for (const node of graph.nodes) {
+      remaining.set(node.id, tickCapacity(node, now, fault, downUntil.get(node.id) ?? 0));
+    }
+
+    const arrivalBase =
+      track === "frontend"
+        ? (fault.kind === "event-flood" ? Math.max(workload.eventsPerSec, 5000) : workload.eventsPerSec) * TICK_SEC
+        : track === "agentic"
+          ? workload.agentRunsPerSec * TICK_SEC
+          : workload.arrivalRps * TICK_SEC;
+    const ingressShare = graph.ingressIds.length > 0 ? arrivalBase / graph.ingressIds.length : 0;
+    for (const ingressId of graph.ingressIds) {
+      const ingress = nodes.get(ingressId);
+      if (!ingress || ingressShare <= 0) continue;
+      const classes: Array<{ trafficClass: TrafficClass; amount: number }> =
+        track === "frontend"
+          ? [{ trafficClass: "event", amount: ingressShare }]
+          : track === "agentic"
+            ? [{ trafficClass: "agent", amount: ingressShare }]
+            : [
+                { trafficClass: "read", amount: ingressShare * workload.readRatio },
+                { trafficClass: "write", amount: ingressShare * workload.writeRatio },
+              ];
+      for (const part of classes) {
+        if (part.amount <= CONSERVATION_EPSILON) continue;
+        causationSeq += 1;
+        const causationId = `run-${causationSeq}`;
+        origins.push({
+          causationId,
+          amount: part.amount,
+          accepted: false,
+          completed: false,
+          failed: false,
+          child: false,
+          parentCausationId: null,
+          expectedChildren: 0,
+          finishedChildren: 0,
+          failedChildren: 0,
+          maxChildLatency: 0,
+          latencyMs: 0,
+          sawAsync: false,
+        });
+        tickIngress += part.amount;
+        enqueue(ingressId, {
+          causationId,
+          parentCausationId: null,
+          child: false,
+          attempt: 0,
+          trafficClass: part.trafficClass,
+          amount: part.amount,
+          serviceMs: 0,
+          queueWaitMs: 0,
+          ingressTick: tick,
+          hops: 0,
+          availableTick: tick,
+          availableMicrostep: 0,
+          sawAsync: false,
+        });
+        parcelsTick += 1;
+      }
+    }
+
+    for (let microstep = 0; microstep < graph.nodeCount; microstep += 1) {
+      const snapshots = new Map<string, Cohort[]>();
+      for (const node of graph.nodes) {
+        const eligible = (inboxes.get(node.id) ?? []).filter(
+          (cohort) => cohort.availableTick < tick || (cohort.availableTick === tick && cohort.availableMicrostep <= microstep),
+        );
+        snapshots.set(node.id, eligible.map((cohort) => cloneCohort(cohort, cohort.amount)));
+      }
+
+      const servedByNode = new Map<string, Cohort[]>();
+      const departedByNode = new Map<string, number>();
+
+      const sharedDemand = new Map<string, Array<{ queueId: string; demand: number }>>();
+      for (const queue of graph.nodes.filter((node) => node.mode === "compete")) {
+        const demand = (snapshots.get(queue.id) ?? []).reduce((sum, cohort) => sum + cohort.amount, 0);
+        for (const consumerId of queue.successorIds) {
+          const list = sharedDemand.get(consumerId) ?? [];
+          list.push({ queueId: queue.id, demand });
+          sharedDemand.set(consumerId, list);
+        }
+      }
+      const queueGrant = new Map<string, number>();
+      for (const [consumerId, demands] of sharedDemand) {
+        const inboxDemand = (snapshots.get(consumerId) ?? []).reduce((sum, cohort) => sum + cohort.amount, 0);
+        const capacity = Math.max(0, (remaining.get(consumerId) ?? 0) - inboxDemand);
+        const allocated = proportionalGrants(
+          demands.map((item) => item.demand),
+          capacity,
+        );
+        demands.forEach((item, index) => {
+          const grant = allocated[index] ?? 0;
+          queueGrant.set(`${item.queueId}->${consumerId}`, grant);
+          grants.push({ producerId: item.queueId, resourceId: consumerId, demand: item.demand, grant, tick, microstep });
+        });
+      }
+
+      for (const node of graph.nodes) {
+        const snapshot = snapshots.get(node.id) ?? [];
+        const stat = nodeStats.get(node.id);
+        if (!stat) continue;
+        const offered = snapshot.reduce((sum, cohort) => sum + cohort.amount, 0);
+        stat.offered += offered;
+        stat.queue = offered;
+        queueDepthPeak = Math.max(queueDepthPeak, offered);
+
+        if (node.mode === "compete") {
+          for (const cohort of snapshot) {
+            const origin = origins.find((item) => item.causationId === cohort.causationId);
+            if (origin && !origin.child) origin.accepted = true;
+          }
+          const served: Cohort[] = [];
+          let grantedTotal = 0;
+          for (const consumerId of node.successorIds) grantedTotal += queueGrant.get(`${node.id}->${consumerId}`) ?? 0;
+          const take = Math.min(offered, grantedTotal);
+          if (offered > 0 && take > 0) {
+            let left = take;
+            for (const cohort of snapshot) {
+              if (left <= CONSERVATION_EPSILON) break;
+              const share = Math.min(cohort.amount, (cohort.amount / offered) * take);
+              const moved = cloneCohort(cohort, share);
+              moved.queueWaitMs += (offered / Math.max(0.001, nodeCapacityPerSec(node, now, fault, 0))) * 1000;
+              moved.serviceMs += node.config.processingMs;
+              served.push(moved);
+              left -= share;
+            }
+          }
+          servedByNode.set(node.id, served);
+          continue;
+        }
+
+        let capacity = remaining.get(node.id) ?? 0;
+        if (node.type === "read-replica" && snapshot.some((cohort) => cohort.trafficClass === "write")) {
+          diagnostics.push({
+            code: "WRITE_TO_REPLICA",
+            message: "A write reached a read replica.",
+            nodeId: node.id,
+            edgeId: null,
+          });
+        }
+        const limit =
+          node.config.queueDepthLimit > 0
+            ? node.config.queueDepthLimit
+            : node.config.admissionControl
+              ? Math.max(50, capacity * 8)
+              : node.type === "message-queue" && node.config.queueDepthLimit === 0
+                ? 250000
+                : Number.POSITIVE_INFINITY;
+        let admissible = snapshot;
+        if (offered > limit) {
+          const rejectAmount = offered - limit;
+          let rejected = 0;
+          const kept: Cohort[] = [];
+          for (const cohort of snapshot) {
+            if (rejected >= rejectAmount) {
+              kept.push(cohort);
+              continue;
+            }
+            const drop = Math.min(cohort.amount, rejectAmount - rejected);
+            rejected += drop;
+            markFailure(cohort);
+            stat.errors += drop;
+            departedByNode.set(node.id, (departedByNode.get(node.id) ?? 0) + drop);
+            if (drop < cohort.amount) kept.push(cloneCohort(cohort, cohort.amount - drop));
+          }
+          admissible = kept;
+        }
+        const admissibleAmount = admissible.reduce((sum, cohort) => sum + cohort.amount, 0);
+        const serveAmount = Math.min(admissibleAmount, Math.max(0, capacity));
+        remaining.set(node.id, Math.max(0, capacity - serveAmount));
+        const served: Cohort[] = [];
+        if (admissibleAmount > 0 && serveAmount > 0) {
+          for (const cohort of admissible) {
+            const share = (cohort.amount / admissibleAmount) * serveAmount;
+            if (share <= CONSERVATION_EPSILON) continue;
+            const moved = cloneCohort(cohort, share);
+            const wait = (admissibleAmount / Math.max(0.001, nodeCapacityPerSec(node, now, fault, downUntil.get(node.id) ?? 0))) * 1000;
+            moved.queueWaitMs += wait;
+            moved.serviceMs += node.config.processingMs;
+            const failRoll = hashRoll(seed, `${moved.causationId}:${moved.attempt}:${node.id}`);
+            if (node.config.failureProbability > 0 && failRoll < node.config.failureProbability) {
+              scheduleRetry(node, moved, tick, markFailure, enqueue, notes);
+              departedByNode.set(node.id, (departedByNode.get(node.id) ?? 0) + moved.amount);
+            } else {
+              served.push(moved);
+            }
+          }
+        }
+        stat.processed += serveAmount;
+        stat.latencyMs = node.config.processingMs + (admissibleAmount > serveAmount ? node.config.processingMs : 0);
+        servedByNode.set(node.id, served);
+        if ((node.type === "postgres" || node.type === "sharded-db" || node.type === "read-replica") && live.has(node.id)) {
+          databaseDemand += serveAmount;
+        }
+      }
+
+      // Remove served and failed amounts from live inboxes, keep unserved eligible work.
+      for (const node of graph.nodes) {
+        const snapshot = snapshots.get(node.id) ?? [];
+        const served = servedByNode.get(node.id) ?? [];
+        const servedAmount = served.reduce((sum, cohort) => sum + cohort.amount, 0);
+        const inbox = inboxes.get(node.id) ?? [];
+        const rest = inbox.filter(
+          (cohort) => !(cohort.availableTick < tick || (cohort.availableTick === tick && cohort.availableMicrostep <= microstep)),
+        );
+        let remainingServe = servedAmount + (departedByNode.get(node.id) ?? 0);
+        for (const cohort of snapshot) {
+          if (remainingServe >= cohort.amount - CONSERVATION_EPSILON) {
+            remainingServe -= cohort.amount;
+            continue;
+          }
+          if (remainingServe > CONSERVATION_EPSILON) {
+            rest.push(cloneCohort(cohort, cohort.amount - remainingServe));
+            remainingServe = 0;
+          } else {
+            rest.push(cohort);
+          }
+        }
+        inboxes.set(node.id, rest);
+      }
+
+      for (const node of graph.nodes) {
+        const served = servedByNode.get(node.id) ?? [];
+        for (const cohort of served) {
+          routeServed(node, cohort);
+        }
+      }
+
+      function routeServed(node: CompiledNode, cohort: Cohort) {
+        const origin = origins.find((item) => item.causationId === cohort.causationId);
+        if (cohort.sawAsync && origin) origin.sawAsync = true;
+        if (node.mode === "reject") {
+          markFailure(cohort);
+          return;
+        }
+        if (node.type === "read-replica" && cohort.trafficClass === "write") {
+          markFailure(cohort);
+          return;
+        }
+        if (node.mode === "compete") {
+          const consumerIds = node.successorIds;
+          const weights = consumerIds.map((id) => queueGrant.get(`${node.id}->${id}`) ?? 0);
+          const weightSum = weights.reduce((sum, value) => sum + value, 0);
+          if (weightSum <= CONSERVATION_EPSILON) return;
+          consumerIds.forEach((consumerId, index) => {
+            const share = cohort.amount * ((weights[index] ?? 0) / weightSum);
+            if (share <= CONSERVATION_EPSILON) return;
+            deliver(node, consumerId, cloneCohort(cohort, share), tick, microstep);
+          });
+          return;
+        }
+        if (node.mode === "cache" && (node.type === "redis-cache" || node.type === "cdn")) {
+          if (cohort.trafficClass === "cache-hit" || cohort.trafficClass === "write") {
+            markSuccess(cohort);
+            return;
+          }
+          const hitRate = cohort.trafficClass === "cache-miss" ? 0 : effectiveHitRate(node, now, fault);
+          const hit = cohort.amount * hitRate;
+          const miss = cohort.amount - hit;
+          if (cohort.trafficClass === "read") reads += cohort.amount;
+          if (hit > CONSERVATION_EPSILON) markSuccess(cloneCohort(cohort, hit));
+          const storeId = node.successorIds.find((id) => nodes.get(id)?.type !== "read-replica") ?? node.successorIds[0];
+          if (miss > CONSERVATION_EPSILON && storeId) deliver(node, storeId, cloneCohort({ ...cohort, trafficClass: "cache-miss" }, miss), tick, microstep);
+          else if (miss > CONSERVATION_EPSILON) markSuccess(cloneCohort(cohort, miss));
+          return;
+        }
+        if (node.mode === "cache") {
+          const cacheId = node.successorIds.find((id) => {
+            const successor = nodes.get(id);
+            return successor?.type === "redis-cache" || successor?.type === "cdn";
+          });
+          const storeId = node.successorIds.find((id) => id !== cacheId);
+          if (cohort.trafficClass === "write" && storeId) {
+            deliver(node, storeId, cohort, tick, microstep);
+            return;
+          }
+          const cache = cacheId ? nodes.get(cacheId) : undefined;
+          const hitRate = cache ? effectiveHitRate(cache, now, fault) : 0;
+          if (cacheId) {
+            const hit = cohort.amount * hitRate;
+            const miss = cohort.amount - hit;
+            if (hit > CONSERVATION_EPSILON) deliver(node, cacheId, cloneCohort({ ...cohort, trafficClass: "cache-hit" }, hit), tick, microstep);
+            if (miss > CONSERVATION_EPSILON) deliver(node, cacheId, cloneCohort({ ...cohort, trafficClass: "cache-miss" }, miss), tick, microstep);
+          } else if (storeId) {
+            deliver(node, storeId, cohort, tick, microstep);
+          }
+          return;
+        }
+        if (node.mode === "primary") {
+          const replicas = node.successorIds.filter((id) => nodes.get(id)?.type === "read-replica");
+          const standbyId = node.successorIds.find((id) => nodes.get(id)?.type === "db-standby");
+          const primaryDown = now < (downUntil.get(node.id) ?? 0) || (remaining.get(node.id) ?? 0) <= 0 && fault.kind === "primary-failure" && now >= fault.atSec;
+          if (cohort.trafficClass === "write") {
+            if (primaryDown && standbyId && now >= fault.atSec + (nodes.get(standbyId)?.config.failoverSec ?? 8)) {
+              deliver(node, standbyId, cohort, tick, microstep);
+            } else if (primaryDown) {
+              markFailure(cohort);
+            } else {
+              markSuccess(cohort);
+            }
+            return;
+          }
+          reads += cohort.amount;
+          if (replicas.length === 0) {
+            markSuccess(cohort);
+            return;
+          }
+          const replicaWeight = replicas.reduce((sum, id) => sum + Math.max(0, nodes.get(id)?.config.readCapacity ?? 0), 0);
+          const primaryWeight = Math.max(0, node.config.readCapacity);
+          const total = primaryWeight + replicaWeight;
+          const replicaShare = total > 0 ? cohort.amount * (replicaWeight / total) : 0;
+          const primaryShare = cohort.amount - replicaShare;
+          if (primaryShare > CONSERVATION_EPSILON) markSuccess(cloneCohort(cohort, primaryShare));
+          replicas.forEach((replicaId) => {
+            const weight = Math.max(0, nodes.get(replicaId)?.config.readCapacity ?? 0);
+            const share = replicaWeight > 0 ? replicaShare * (weight / replicaWeight) : 0;
+            if (share <= CONSERVATION_EPSILON) return;
+            const lag = nodes.get(replicaId)?.config.replicationLagMs ?? 0;
+            if (lag > 0) staleReads += share * Math.min(1, lag / 1000);
+            deliver(node, replicaId, cloneCohort(cohort, share), tick, microstep);
+          });
+          return;
+        }
+        if (node.mode === "broadcast" || node.mode === "staged") {
+          if (origin) {
+            origin.accepted = true;
+            origin.expectedChildren = node.successorIds.length;
+          }
+          node.successorIds.forEach((successorId, index) => {
+            causationSeq += 1;
+            const childId = `${cohort.causationId}:child:${node.id}:${index}`;
+            origins.push({
+              causationId: childId,
+              amount: cohort.amount,
+              accepted: false,
+              completed: false,
+              failed: false,
+              child: true,
+              parentCausationId: cohort.causationId,
+              expectedChildren: 0,
+              finishedChildren: 0,
+              failedChildren: 0,
+              maxChildLatency: 0,
+              latencyMs: 0,
+              sawAsync: cohort.sawAsync,
+            });
+            childIngress += cohort.amount;
+            deliver(
+              node,
+              successorId,
+              {
+                ...cohort,
+                causationId: childId,
+                parentCausationId: cohort.causationId,
+                child: true,
+                amount: cohort.amount,
+              },
+              tick,
+              microstep,
+            );
+          });
+          return;
+        }
+        if (node.mode === "split") {
+          const healthy = node.successorIds.filter((id) => (remaining.get(id) ?? 0) > CONSERVATION_EPSILON || node.type === "load-balancer");
+          const targets = node.type === "model-router" ? healthy : node.successorIds;
+          if (targets.length === 0) return;
+          const share = cohort.amount / targets.length;
+          for (const targetId of targets) deliver(node, targetId, cloneCohort(cohort, share), tick, microstep);
+          return;
+        }
+        if (node.mode === "dependency" || node.mode === "sink" || node.successorIds.length === 0) {
+          markSuccess(cohort);
+          return;
+        }
+        if (node.mode === "ingress" || node.mode === "forward") {
+          const targets =
+            node.type === "browser-client"
+              ? node.successorIds.filter((id) => {
+                  const react = graph.nodes.find((item) => item.type === "react-app");
+                  return react ? id === react.id || canReachNode(graph, id, react.id) : true;
+                })
+              : node.successorIds;
+          if (targets.length === 0) {
+            markFailure(cohort);
+            notes.push("ORPHAN_PARCEL");
+            return;
+          }
+          if (node.type === "message-queue" || node.type === "event-stream" || node.type === "pubsub") {
+            if (origin) origin.accepted = true;
+          }
+          const share = cohort.amount / targets.length;
+          for (const targetId of targets) {
+            const edge = edgeBetween(graph, node.id, targetId);
+            if (edge?.kind === "async" && origin && !origin.child) origin.accepted = true;
+            deliver(node, targetId, cloneCohort(cohort, share), tick, microstep);
+          }
+          return;
+        }
+        markFailure(cohort);
+      }
+    }
+
+    if (parcelsTick > MAX_PARCELS_PER_TICK || parcelsRun > MAX_PARCELS_PER_RUN) {
+      notes.push("parcel-cap-exceeded");
+      for (const origin of origins) {
+        if (!origin.completed && !origin.failed) origin.failed = true;
+      }
+    }
+
+    // Crash recovery for work sitting on a down worker.
+    if (fault.kind === "worker-failure" && now >= fault.atSec && now < fault.atSec + 6) {
+      for (const node of graph.nodes) {
+        if (node.type !== "worker") continue;
+        const inbox = inboxes.get(node.id) ?? [];
+        if (inbox.length === 0) continue;
+        const upstream = graph.edges.find((edge) => edge.target === node.id && nodes.get(edge.source)?.type === "message-queue");
+        const queue = upstream ? nodes.get(upstream.source) : undefined;
+        const moving = inbox.splice(0, inbox.length);
+        for (const cohort of moving) {
+          if (queue && queue.config.visibilityTimeoutSec > 0 && upstream) {
+            cohort.availableTick = tick + 1;
+            cohort.availableMicrostep = 0;
+            enqueue(queue.id, cohort);
+            redeliveredWork = 1;
+          } else {
+            markFailure(cohort);
+            dataLoss += cohort.amount;
+          }
+        }
+      }
+    }
+
+    const closing = ledgerOutstanding(origins, false);
+    const successes = origins.filter((origin) => !origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0) - successBefore;
+    const failures = origins.filter((origin) => !origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0) - failBefore;
+    const error = Math.abs(opening + tickIngress - closing - successes - failures);
+    conservation.maxAbsError = Math.max(conservation.maxAbsError, error);
+    conservation.openingOutstanding = opening;
+    conservation.ingress += tickIngress;
+    conservation.closingOutstanding = closing;
+    conservation.successes += successes;
+    conservation.failures += failures;
+
+    const childClosing = ledgerOutstanding(origins, true);
+    const childSuccesses = origins.filter((origin) => origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0) - childSuccessBefore;
+    const childFailures = origins.filter((origin) => origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0) - childFailBefore;
+    const childError = Math.abs(childOpening + childIngress - childClosing - childSuccesses - childFailures);
+    conservation.childMaxAbsError = Math.max(conservation.childMaxAbsError, childError);
+    conservation.childIngress += childIngress;
+    conservation.childClosingOutstanding = childClosing;
+    conservation.childSuccesses += childSuccesses;
+    conservation.childFailures += childFailures;
+
+    const completedNow = origins.filter((origin) => !origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0);
+    const failedNow = origins.filter((origin) => !origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0);
+    const pendingNow = ledgerOutstanding(origins, false);
+    const samples = cohortLatencies.map((sample) => sample.latencyMs).sort((a, b) => a - b);
+    timeline.push({
+      t: Number(((tick + 1) * TICK_SEC).toFixed(1)),
+      throughput: successes / TICK_SEC,
+      p95Ms: samples.length > 0 ? samples[Math.min(samples.length - 1, Math.ceil(samples.length * 0.95) - 1)] ?? 0 : 0,
+      errorRate: completedNow + failedNow + pendingNow > 0 ? failedNow / (completedNow + failedNow + pendingNow) : 0,
+      queueDepth: [...inboxes.values()].reduce((sum, inbox) => sum + inbox.reduce((inner, cohort) => inner + cohort.amount, 0), 0),
+      utilization: 0,
+    });
+  }
+
+  return {
+    diagnostics,
+    conservation,
+    grants,
+    cohortLatencies,
+    origins,
+    nodeStats,
+    timeline,
+    dataLoss,
+    redeliveredWork,
+    databaseDemand,
+    reads,
+    staleReads,
+    queueDepthPeak,
+    notes: [...new Set(notes)],
+    durationSec: duration,
+  };
+}
+
+function canReachNode(graph: CompiledGraph, start: string, goal: string): boolean {
+  const seen = new Set<string>([start]);
+  const queue = [start];
+  while (queue.length > 0) {
+    const id = queue.shift();
+    if (!id) break;
+    if (id === goal) return true;
+    for (const edge of graph.edges) {
+      if (edge.source === id && !seen.has(edge.target)) {
+        seen.add(edge.target);
+        queue.push(edge.target);
+      }
+    }
+  }
+  return false;
+}
+
+function scheduleRetry(
+  node: CompiledNode,
+  cohort: Cohort,
+  tick: number,
+  markFailure: (cohort: Cohort) => void,
+  enqueue: (nodeId: string, cohort: Cohort) => void,
+  notes: string[],
+) {
+  const policy = node.config.retryPolicy;
+  const maxRetries = policy === "none" ? 0 : node.config.maxRetries;
+  if (cohort.attempt >= maxRetries) {
+    markFailure(cohort);
+    notes.push("retry-exhausted");
+    return;
+  }
+  const next = cloneCohort(cohort, cohort.amount);
+  next.attempt += 1;
+  const delay = policy === "exponential" ? Math.min(8, 2 ** next.attempt) : 1;
+  next.availableTick = tick + delay;
+  next.availableMicrostep = 0;
+  enqueue(node.id, next);
+}

@@ -33,6 +33,7 @@ The workspace companion works offline and does not need a model key. An optional
 - Concept library handbook: open Concepts, then a concept, for the explanation, analogy, diagram, trade-offs, example, interview takeaway, and related entries. The handbook stays closed while a formal interview is locked.
 - Typed component catalog and React Flow canvas. The plus button opens the catalog in a dialog. Drag a right handle onto a left handle, or use Connect. Components that cannot talk to each other are rejected. Clean up arranges the diagram left to right along the request path.
 - Deterministic simulation for capacity, queues, caches, databases, agent constraints, and browser render work
+- A graph-driven engine lives beside the current grader. Scenario scores still come from the coordinate-ordered engine until a later grader switch.
 - Three complete scenarios: campaign generation, multi-agent monitoring, and document processing
 - Local IndexedDB persistence, undo/redo, and a practice assessment
 
