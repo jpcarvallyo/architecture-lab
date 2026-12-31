@@ -263,6 +263,30 @@ export function selectedOutcome(results: TestOutcome[], activeResultId: string |
   return results.find((result) => result.testId === activeResultId);
 }
 
+export function restoreActiveResultId(input: {
+  savedId: string | null | undefined;
+  results: Array<{ testId: string; visibility: "public" | "hidden" }>;
+  publicTestIds: string[];
+  hiddenTestIds: string[];
+  reportPresent: boolean;
+}): string | null {
+  const permitted = new Set([
+    ...input.publicTestIds,
+    ...(input.reportPresent ? input.hiddenTestIds : []),
+  ]);
+  if (input.savedId && permitted.has(input.savedId)) return input.savedId;
+  if (
+    input.savedId
+    && input.results.some((result) => (
+      result.testId === input.savedId && (result.visibility === "public" || input.reportPresent)
+    ))
+  ) {
+    return input.savedId;
+  }
+  const publicResults = input.results.filter((result) => result.visibility === "public");
+  return publicResults.at(-1)?.testId ?? (input.reportPresent ? input.results.at(-1)?.testId ?? null : null);
+}
+
 export function chartSeries(
   timeline: Array<{ t: number; p95Ms: number }>,
   previous: Array<{ t: number; p95Ms: number }> = [],

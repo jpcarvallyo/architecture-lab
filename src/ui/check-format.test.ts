@@ -96,4 +96,23 @@ describe("check value formatter", () => {
     expect(formatCheckLimit(check)).toBe("at most 2.5 s");
     expect(formatCheckSummary(check)).toBe("p95 2.5 s, limit 2.5 s");
   });
+
+  it("keeps a failing 2501 ms p95 distinct from a 2500 ms limit", () => {
+    const check = metricCheck({
+      actual: "p95Ms = 2501",
+      expected: "p95Ms <= 2500",
+      passed: false,
+    });
+    expect(formatP95(2501)).not.toBe(formatP95(2500));
+    expect(formatCheckValue(check)).not.toBe(formatCheckLimit(check).replace("at most ", ""));
+    expect(formatCheckSummary(check)).not.toBe("p95 2.5 s, limit 2.5 s");
+    expect(formatCheckSummary(check)).toContain("limit 2.5 s");
+    expect(formatCheckValue(check)).not.toBe("2.5 s");
+  });
+
+  it("does not round a remainder up to 60 seconds", () => {
+    expect(formatP95(119_960)).not.toBe("1 min 60 s");
+    expect(formatP95(119_960)).not.toContain("60 s");
+    expect(formatP95(59_960)).not.toBe("60 s");
+  });
 });

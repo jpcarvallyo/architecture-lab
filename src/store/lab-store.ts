@@ -19,7 +19,7 @@ import {
 import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
 import { evaluateScenarioTest, type TestOutcome } from "../grading/evaluate";
-import { evidenceIdentity, mergePublicRun } from "../ui/workspace-evidence";
+import { evidenceIdentity, mergePublicRun, restoreActiveResultId } from "../ui/workspace-evidence";
 import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
 import { parseConceptPath } from "../concepts/routes";
@@ -127,11 +127,14 @@ function sessionMatches(
 }
 
 function restoredResultId(attempt: AttemptRecord): string | null {
-  if (attempt.activeResultId && attempt.results.some((result) => result.testId === attempt.activeResultId)) {
-    return attempt.activeResultId;
-  }
-  const publicResults = attempt.results.filter((result) => result.visibility === "public");
-  return publicResults.at(-1)?.testId ?? attempt.results.at(-1)?.testId ?? null;
+  const scenario = getScenario(attempt.scenarioId);
+  return restoreActiveResultId({
+    savedId: attempt.activeResultId,
+    results: attempt.results,
+    publicTestIds: scenario?.publicTests.map((test) => test.id) ?? [],
+    hiddenTestIds: scenario?.hiddenTests.map((test) => test.id) ?? [],
+    reportPresent: Boolean(attempt.report),
+  });
 }
 
 function captureAttempt(state: LabState, abandonedAt: string | null = null): AttemptRecord | null {
