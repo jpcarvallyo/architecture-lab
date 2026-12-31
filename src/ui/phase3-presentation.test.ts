@@ -162,6 +162,55 @@ describe("home presentation", () => {
     expect(attemptObservations([done])[0]).toContain("Peak load: Peak p95");
     expect(attemptObservations([open])).toEqual([]);
   });
+
+  it("classifies saved attempts from assistance metadata or a reliable report note", () => {
+    const report = {
+      overall: 80,
+      letter: "B",
+      categories: {},
+      publicResults: [],
+      hiddenResults: [],
+      strengths: [],
+      missing: ["Peak load: Peak p95"],
+      unnecessary: [],
+      unverified: [],
+      costUsd: 1,
+      seniorExplanation: "",
+      followUp: [],
+      assistanceNote: "This score is an independent assessment. The formal interview companion did not supply design recommendations.",
+      disclaimer: "",
+    };
+    const independent = attempt({
+      id: "independent",
+      mode: "interview",
+      assistance: "independent",
+      completedAt: "2026-12-31T13:00:00.000Z",
+      report,
+    });
+    const assisted = attempt({
+      id: "assisted",
+      assistance: "assisted",
+      completedAt: "2026-12-31T13:00:00.000Z",
+      report: { ...report, overall: 64, assistanceNote: "Assisted practice. Design-decision credit reflects changes the candidate made directly or explicitly requested." },
+    });
+    const missingIndependent = attempt({
+      id: "missing-independent",
+      mode: "interview",
+      completedAt: "2026-12-31T13:00:00.000Z",
+      report,
+    });
+    const missingUnknown = attempt({
+      id: "missing-unknown",
+      mode: "interview",
+      completedAt: "2026-12-31T13:00:00.000Z",
+      report: { ...report, assistanceNote: "" },
+    });
+    expect(attemptObservations([independent])[0]).toBe("document-processing: score 80, Independent assessment. Peak load: Peak p95");
+    expect(attemptObservations([assisted])[0]).toBe("document-processing: score 64, Assisted practice. Peak load: Peak p95");
+    expect(attemptObservations([missingIndependent])[0]).toBe("document-processing: score 80, Independent assessment. Peak load: Peak p95");
+    expect(attemptObservations([missingUnknown])[0]).toBe("document-processing: score 80. Peak load: Peak p95");
+    expect(attemptObservations([missingUnknown])[0]).not.toContain("Assisted practice");
+  });
 });
 
 function attempt(patch: Partial<AttemptRecord> & Pick<AttemptRecord, "id">): AttemptRecord {

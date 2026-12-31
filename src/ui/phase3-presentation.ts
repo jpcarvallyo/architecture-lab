@@ -179,6 +179,15 @@ export function unfinishedAttempt(attempts: AttemptRecord[]): AttemptRecord | nu
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0] ?? null;
 }
 
+export function savedAssessmentLabel(attempt: AttemptRecord): string | null {
+  if (attempt.assistance === "independent") return "Independent assessment";
+  if (attempt.assistance === "assisted") return "Assisted practice";
+  const note = attempt.report?.assistanceNote ?? "";
+  if (/independent assessment/i.test(note)) return "Independent assessment";
+  if (/assisted practice/i.test(note)) return "Assisted practice";
+  return null;
+}
+
 export function attemptObservations(attempts: AttemptRecord[]): string[] {
   return attempts
     .filter((attempt) => attempt.report)
@@ -187,8 +196,9 @@ export function attemptObservations(attempts: AttemptRecord[]): string[] {
       const report = attempt.report;
       if (!report) return [];
       const missed = report.missing[0];
-      const assistance = attempt.assistance === "independent" ? "Independent assessment" : "Assisted practice";
-      return [`${attempt.scenarioId}: score ${report.overall}, ${assistance}${missed ? `. ${missed}` : "."}`];
+      const label = savedAssessmentLabel(attempt);
+      const classification = label ? `, ${label}` : "";
+      return [`${attempt.scenarioId}: score ${report.overall}${classification}${missed ? `. ${missed}` : "."}`];
     })
     .slice(0, 3);
 }

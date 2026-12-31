@@ -135,11 +135,13 @@ export function EvidenceDock({
                 <div className="mt-2 rounded border border-border p-2 text-xs" data-testid="workflow-trace">
                   <p className="font-medium">Workflow trace · final state {active.simulation.workflowFinalState}</p>
                   <p>Recovered {active.simulation.workflowRecovered} · blind retries {active.simulation.blindRetries} · duplicate publishes {active.simulation.duplicateSideEffects} · unauthorized executions {active.simulation.unauthorizedExecutions}</p>
-                  <ol className="mt-1 list-decimal space-y-1 pl-4">
-                    {active.simulation.workflowTrace.map((event, index) => (
-                      <li key={`${event.at}-${index}`}>{event.kind === "observation" ? event.detail : `${event.from} → ${event.to}: ${event.detail}`}</li>
-                    ))}
-                  </ol>
+                  {!diagnosisHidden && (
+                    <ol className="mt-1 list-decimal space-y-1 pl-4">
+                      {active.simulation.workflowTrace.map((event, index) => (
+                        <li key={`${event.at}-${index}`}>{event.kind === "observation" ? event.detail : `${event.from} → ${event.to}: ${event.detail}`}</li>
+                      ))}
+                    </ol>
+                  )}
                 </div>
               )}
             </div>

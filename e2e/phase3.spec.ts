@@ -101,6 +101,30 @@ test("offline companion keeps interview restrictions", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Show a hint" })).toHaveCount(0);
 });
 
+test("locked interview hides campaign workflow diagnostics until review", async ({ page }) => {
+  await reset(page);
+  await page.getByTestId("mode-interview").click();
+  await page.getByTestId("start-campaign-generation").click();
+  await expect(page.getByTestId("session-mode")).toHaveText("interview locked");
+  await page.getByTestId("run-cg-f1").click();
+  await expect(page.getByTestId("test-outcome")).toContainText("Failed");
+  await expect(page.getByTestId("evidence-metrics")).toBeVisible();
+  await expect(page.getByTestId("failed-check").first()).toContainText("Expected");
+  await expect(page.getByTestId("failed-check").first()).toContainText("Actual");
+  await expect(page.getByTestId("workflow-trace")).toContainText("unauthorized executions");
+  await expect(page.getByTestId("workflow-trace")).not.toContainText("No approval gate is configured");
+  await expect(page.getByTestId("workflow-trace")).not.toContainText("Execution continued without a bound approval");
+  await expect(page.getByTestId("workflow-trace")).not.toContainText("Crash left the operation without a lease");
+
+  await page.getByTestId("submit-top").click();
+  await expect(page.getByTestId("report-view")).toBeVisible();
+  await page.getByTestId("open-review").click();
+  await page.getByTestId("run-cg-f1").click();
+  await expect(page.getByTestId("workflow-trace")).toContainText("No approval gate is configured");
+  await expect(page.getByTestId("workflow-trace")).toContainText("Execution continued without a bound approval");
+  await expect(page.getByTestId("workflow-trace")).toContainText("Crash left the operation without a lease");
+});
+
 test("home resumes an unfinished attempt and keeps mode navigation", async ({ page }) => {
   await reset(page);
   await page.getByTestId("mode-guided").click();
