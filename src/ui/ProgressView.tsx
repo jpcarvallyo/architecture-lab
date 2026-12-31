@@ -1,4 +1,3 @@
-import { CONCEPTS } from "../concepts/library";
 import { useLabStore } from "../store/lab-store";
 import { Button } from "@/components/ui/button";
 
@@ -29,22 +28,4 @@ export function ProgressView() {
   );
 }
 
-export function ConceptsView() {
-  const setView = useLabStore((state) => state.setView);
-  return (
-    <main className="mx-auto max-w-4xl px-4 py-6">
-      <Button variant="ghost" onClick={() => setView("dashboard")}>Dashboard</Button>
-      <h1 className="mt-2 text-2xl font-semibold">Concept library</h1>
-      <div className="mt-4 space-y-3">
-        {CONCEPTS.map((concept) => (
-          <article key={concept.id} className="rounded border border-border p-3">
-            <h2 className="font-medium">{concept.title}</h2>
-            <p className="mt-1 text-sm">Constraint: {concept.constraint}</p>
-            <p className="text-sm">Pattern: {concept.pattern}</p>
-            <p className="text-sm text-muted-foreground">Trade-off: {concept.tradeoff}</p>
-          </article>
-        ))}
-      </div>
-    </main>
-  );
-}
+export { ConceptsView } from "./ConceptsView";

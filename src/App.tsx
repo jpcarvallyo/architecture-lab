@@ -63,13 +63,13 @@ export default function App() {
   return (
     <div className="min-h-screen bg-background text-foreground">
       {view !== "workspace" && (
-        <header className="flex h-12 items-center justify-between gap-3 border-b border-border/80 px-4">
+        <header className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border/80 px-4 py-1">
           <button type="button" className="shrink-0 text-sm font-medium tracking-tight" onClick={() => setView("dashboard")}>
             <Logo />
           </button>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
             <Button size="sm" variant="ghost" onClick={() => setView("progress")}>Progress</Button>
-            <Button size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => setView("concepts")}>Concepts</Button>
+            <Button size="sm" variant="ghost" onClick={() => setView("concepts")}>Concepts</Button>
             <Button size="sm" variant="ghost" data-testid="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
               {theme === "dark" ? "Light" : "Dark"}
             </Button>
@@ -91,6 +91,7 @@ export default function App() {
             <CommandItem onSelect={() => { undo(); setPaletteOpen(false); }}>Undo</CommandItem>
             <CommandItem onSelect={() => { redo(); setPaletteOpen(false); }}>Redo</CommandItem>
             <CommandItem onSelect={() => { setView("progress"); setPaletteOpen(false); }}>Progress</CommandItem>
+            <CommandItem onSelect={() => { setView("concepts"); setPaletteOpen(false); }}>Concepts</CommandItem>
           </CommandGroup>
         </CommandList>
       </CommandDialog>
