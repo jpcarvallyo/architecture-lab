@@ -18,7 +18,8 @@ import {
 import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
 import { evaluateScenarioTest, type TestOutcome } from "../grading/evaluate";
-import { listAttempts, saveAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
+import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
+import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
 import { getScenario } from "../scenarios/catalog";
 import type { Scenario } from "../scenarios/types";
 import { createId } from "../domain/ids";
@@ -119,7 +120,36 @@ function sessionMatches(
     && state.reviewUnlocked === origin.reviewUnlocked;
 }
 
-let persistQueue: Promise<void> = Promise.resolve();
+function captureAttempt(state: LabState, abandonedAt: string | null = null): AttemptRecord | null {
+  if (!state.attemptId || !state.scenarioId || !state.startedAt) return null;
+  return {
+    id: state.attemptId,
+    scenarioId: state.scenarioId,
+    mode: state.mode,
+    startedAt: state.startedAt,
+    updatedAt: new Date().toISOString(),
+    architecture: state.architecture,
+    revisions: [...state.past, state.architecture],
+    conversation: state.conversation,
+    activity: state.activity,
+    results: state.results,
+    justification: state.justification,
+    report: state.report,
+    userMutations: state.userMutations,
+    assistantMutations: state.assistantMutations,
+    completedAt: state.report ? new Date().toISOString() : null,
+    bestScore: state.report?.overall ?? null,
+    interviewLocked: state.interviewLocked,
+    abandonedAt,
+    forkedFromAttemptId: state.forkedFromAttemptId,
+    assistance: state.assistance,
+  };
+}
+
+async function flushScenarioWrites(scenarioId: string): Promise<void> {
+  const attempts = await listAttempts();
+  await Promise.all(attempts.filter((attempt) => attempt.scenarioId === scenarioId).map((attempt) => flushAttemptWrites(attempt.id)));
+}
 
 function drillArchitecture(scenarioId: string): Architecture {
   const architecture = emptyArchitecture();
@@ -212,6 +242,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   startScenario: async (scenarioId, mode) => {
     const scenario = getScenario(scenarioId);
     if (!scenario) return;
+    await flushScenarioWrites(scenarioId);
     const attempts = await listAttempts();
     const lockedInterview = attempts
       .filter((attempt) => attempt.scenarioId === scenarioId && formalInterviewLocked(attempt))
@@ -220,28 +251,29 @@ export const useLabStore = create<LabState>((set, get) => ({
       .filter((attempt) => attempt.scenarioId === scenarioId && attempt.mode === mode && !attempt.completedAt && !attempt.abandonedAt)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     if (existing) {
+      const fresh = (await loadAttempt(existing.id)) ?? existing;
       set({
         view: "workspace",
-        mode: existing.mode,
+        mode: fresh.mode,
         scenarioId,
-        architecture: existing.architecture,
+        architecture: fresh.architecture,
         past: [],
         future: [],
-        conversation: existing.conversation,
-        activity: existing.activity ?? [],
-        results: existing.results,
-        justification: existing.justification ?? emptyJustification(),
-        report: existing.report,
-        attemptId: existing.id,
-        startedAt: existing.startedAt,
-        userMutations: existing.userMutations,
-        assistantMutations: existing.assistantMutations,
+        conversation: fresh.conversation,
+        activity: fresh.activity ?? [],
+        results: fresh.results,
+        justification: fresh.justification ?? emptyJustification(),
+        report: fresh.report,
+        attemptId: fresh.id,
+        startedAt: fresh.startedAt,
+        userMutations: fresh.userMutations,
+        assistantMutations: fresh.assistantMutations,
         selectedNodeId: null,
         hintLevel: 0,
-        interviewLocked: formalInterviewLocked(existing),
-        reviewUnlocked: Boolean(existing.report),
-        assistance: existing.assistance ?? (existing.mode === "interview" ? "independent" : "assisted"),
-        forkedFromAttemptId: existing.forkedFromAttemptId ?? null,
+        interviewLocked: formalInterviewLocked(fresh),
+        reviewUnlocked: Boolean(fresh.report),
+        assistance: fresh.assistance ?? (fresh.mode === "interview" ? "independent" : "assisted"),
+        forkedFromAttemptId: fresh.forkedFromAttemptId ?? null,
         tutorStep: 0,
       });
       return;
@@ -296,6 +328,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       tutorStep: 0,
     }),
   restoreSession: async () => {
+    await flushPersistence();
     const attempts = await listAttempts();
     const open = attempts
       .filter((attempt) => formalInterviewLocked(attempt))
@@ -330,12 +363,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   abandonToTutor: async () => {
     const state = get();
     if (!state.interviewLocked || !state.attemptId || !state.scenarioId) return;
-    await get().persist();
-    const abandoned = await listAttempts();
-    const current = abandoned.find((attempt) => attempt.id === state.attemptId);
-    if (current) {
-      await saveAttempt({ ...current, abandonedAt: new Date().toISOString(), interviewLocked: true });
-    }
+    const abandoned = captureAttempt(state, new Date().toISOString());
     set({
       mode: "tutor",
       interviewLocked: false,
@@ -353,7 +381,9 @@ export const useLabStore = create<LabState>((set, get) => ({
       assistantMutations: 0,
       tutorStep: 0,
     });
-    await get().persist();
+    const tutorPersist = get().persist();
+    if (abandoned) await enqueueAttemptWrite({ ...abandoned, interviewLocked: true });
+    await tutorPersist;
   },
   dispatch: (command, source = "user") => {
     const current = get().architecture;
@@ -529,35 +559,9 @@ export const useLabStore = create<LabState>((set, get) => ({
   },
   revealHint: () => set({ hintLevel: get().hintLevel + 1 }),
   persist: async () => {
-    const run = persistQueue.then(async () => {
-      const state = get();
-      if (!state.attemptId || !state.scenarioId || !state.startedAt) return;
-      const record: AttemptRecord = {
-        id: state.attemptId,
-        scenarioId: state.scenarioId,
-        mode: state.mode,
-        startedAt: state.startedAt,
-        updatedAt: new Date().toISOString(),
-        architecture: state.architecture,
-        revisions: [...state.past, state.architecture],
-        conversation: state.conversation,
-        activity: state.activity,
-        results: state.results,
-        justification: state.justification,
-        report: state.report,
-        userMutations: state.userMutations,
-        assistantMutations: state.assistantMutations,
-        completedAt: state.report ? new Date().toISOString() : null,
-        bestScore: state.report?.overall ?? null,
-        interviewLocked: state.interviewLocked,
-        abandonedAt: null,
-        forkedFromAttemptId: state.forkedFromAttemptId,
-        assistance: state.assistance,
-      };
-      await saveAttempt(record);
-      set({ attempts: await listAttempts() });
-    });
-    persistQueue = run.catch(() => undefined);
-    await run;
+    const record = captureAttempt(get());
+    if (!record) return;
+    await enqueueAttemptWrite(record);
+    set({ attempts: await listAttempts() });
   },
 }));
