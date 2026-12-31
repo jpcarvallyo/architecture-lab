@@ -375,6 +375,22 @@ describe("selected evidence", () => {
     expect(selectedOutcome([normal], "dp-peak")).toBeUndefined();
   });
 
+  it("drops an obsolete saved public test id and its fallback result", () => {
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const architecture = fixture("document-processing-4-workers");
+    const normal = evaluateScenarioTest(scenario, architecture, scenario.publicTests[0], 42);
+    const obsolete = { ...normal, testId: "dp-retired" };
+    expect(restoreActiveResultId({
+      savedId: "dp-retired",
+      results: [normal, obsolete],
+      publicTestIds: scenario.publicTests.map((test) => test.id),
+      hiddenTestIds: scenario.hiddenTests.map((test) => test.id),
+      reportPresent: false,
+    })).toBe(normal.testId);
+    expect(selectedOutcome([normal, obsolete], null, scenario.publicTests.map((test) => test.id))?.testId).toBe(normal.testId);
+  });
+
   it("does not restore a hidden test selection before a report exists", () => {
     const scenario = getScenario("document-processing");
     if (!scenario) throw new Error("document-processing");

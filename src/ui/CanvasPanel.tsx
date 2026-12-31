@@ -20,7 +20,7 @@ import { LabEdge, type LabFlowEdge } from "./LabEdge";
 import { LabNode, type LabFlowNode, type LabNodeData } from "./LabNode";
 import { nodeAccessibleName, nodeMetric } from "./node-display";
 import { interviewDiagnosisHidden, interviewSafeMetric, visibleOutcome } from "./phase3-presentation";
-import { freshnessFor, selectedOutcome } from "./workspace-evidence";
+import { freshnessFor, permittedEvidenceIds, selectedOutcome } from "./workspace-evidence";
 import { getScenario } from "../scenarios/catalog";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
@@ -102,9 +102,9 @@ function CanvasInner() {
     };
   }, [fit]);
 
-  const active = visibleOutcome(selectedOutcome(results, activeResultId), reportPresent);
-  const diagnosisHidden = interviewDiagnosisHidden(interviewLocked, reviewUnlocked);
   const scenario = scenarioId ? getScenario(scenarioId) ?? null : null;
+  const active = visibleOutcome(selectedOutcome(results, activeResultId, permittedEvidenceIds(scenario, reportPresent)), reportPresent);
+  const diagnosisHidden = interviewDiagnosisHidden(interviewLocked, reviewUnlocked);
   const stale = Boolean(active && freshnessFor(active.testId, evidenceKeys, architecture, seed, scenarioId ?? "", active, scenario) !== "current");
   const latest = activity.at(-1);
   const selected = architecture.nodes.find((node) => node.id === selectedNodeId) ?? null;
