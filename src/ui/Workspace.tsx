@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Moon, MoreHorizontal, Redo2, Sun, Undo2 } from "lucide-react";
 import { modelCompanionAvailable } from "../ai/companion-client";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,35 @@ import { StaleSubmitDialog } from "./StaleSubmitDialog";
 import { evidenceFreshness, evidenceIdentity, freshnessFor, progressStep, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
 
 type MobilePane = "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
+
+function TopBarIconButton({
+  label,
+  interviewLocked,
+  testId,
+  onClick,
+  children,
+}: {
+  label: string;
+  interviewLocked: boolean;
+  testId?: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        type="button"
+        aria-label={label}
+        data-testid={testId}
+        className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md ${interviewLocked ? "text-background hover:bg-background/10" : "text-foreground hover:bg-muted"}`}
+        onClick={onClick}
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 const STEPS: ProgressStep[] = ["Understand", "Build", "Test", "Explain"];
 
@@ -190,25 +219,22 @@ export function Workspace() {
           </Button>
         )}
         <div className={`${interviewTime ? "" : "ml-auto"} flex shrink-0 items-center gap-0.5 sm:gap-1`}>
-          <Button size="sm" variant="ghost" className={store.interviewLocked ? "text-background hover:bg-background/10 hover:text-background" : ""} aria-label="Undo" onClick={() => store.undo()}>
-            <Undo2 className="size-4 sm:hidden" aria-hidden />
-            <span className="hidden sm:inline">Undo</span>
-          </Button>
-          <Button size="sm" variant="ghost" className={store.interviewLocked ? "text-background hover:bg-background/10 hover:text-background" : ""} aria-label="Redo" onClick={() => store.redo()}>
-            <Redo2 className="size-4 sm:hidden" aria-hidden />
-            <span className="hidden sm:inline">Redo</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className={store.interviewLocked ? "text-background hover:bg-background/10 hover:text-background" : ""}
-            data-testid="theme-toggle"
-            aria-label={store.theme === "dark" ? "Light" : "Dark"}
-            onClick={() => store.setTheme(store.theme === "dark" ? "light" : "dark")}
-          >
-            {store.theme === "dark" ? <Sun className="size-4 sm:hidden" aria-hidden /> : <Moon className="size-4 sm:hidden" aria-hidden />}
-            <span className="hidden sm:inline">{store.theme === "dark" ? "Light" : "Dark"}</span>
-          </Button>
+          <TooltipProvider>
+            <TopBarIconButton label="Undo" interviewLocked={store.interviewLocked} onClick={() => store.undo()}>
+              <Undo2 className="size-4" aria-hidden />
+            </TopBarIconButton>
+            <TopBarIconButton label="Redo" interviewLocked={store.interviewLocked} onClick={() => store.redo()}>
+              <Redo2 className="size-4" aria-hidden />
+            </TopBarIconButton>
+            <TopBarIconButton
+              label={store.theme === "dark" ? "Light" : "Dark"}
+              interviewLocked={store.interviewLocked}
+              testId="theme-toggle"
+              onClick={() => store.setTheme(store.theme === "dark" ? "light" : "dark")}
+            >
+              {store.theme === "dark" ? <Sun className="size-4" aria-hidden /> : <Moon className="size-4" aria-hidden />}
+            </TopBarIconButton>
+          </TooltipProvider>
           {scenario && store.mode !== "sandbox" && (
             <Button size="sm" className={store.interviewLocked ? "bg-background text-foreground hover:bg-background/90" : ""} data-testid="submit-top" onClick={requestSubmit}>
               Submit
