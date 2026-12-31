@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { activityFromCommit, type ActivityEntry, type ActivityKind, type ActivitySource } from "../domain/activity";
 import { applyCommand } from "../domain/commands";
 import { createNode, emptyArchitecture } from "../domain/architecture";
 import type { Architecture, ArchitectureCommand, InterviewMode } from "../domain/types";
@@ -24,6 +25,17 @@ import { createId } from "../domain/ids";
 
 export type LabView = "dashboard" | "workspace" | "progress" | "concepts" | "report";
 
+function nextActivity(
+  activity: ActivityEntry[],
+  before: Architecture,
+  after: Architecture,
+  source: ActivitySource,
+  kind: ActivityKind,
+): ActivityEntry[] {
+  const entry = activityFromCommit({ before, after, source, kind });
+  return entry ? [...activity, entry] : activity;
+}
+
 const emptyJustification = (): Justification => ({
   requirements: "",
   constraints: "",
@@ -47,6 +59,7 @@ interface LabState {
   selectedEdgeId: string | null;
   connectFromId: string | null;
   conversation: Array<{ role: "user" | "assistant"; text: string }>;
+  activity: ActivityEntry[];
   results: TestOutcome[];
   previousResults: TestOutcome[];
   activeResultId: string | null;
@@ -150,6 +163,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   selectedEdgeId: null,
   connectFromId: null,
   conversation: [],
+  activity: [],
   results: [],
   previousResults: [],
   activeResultId: null,
@@ -202,6 +216,7 @@ export const useLabStore = create<LabState>((set, get) => ({
         past: [],
         future: [],
         conversation: existing.conversation,
+        activity: existing.activity ?? [],
         results: existing.results,
         justification: existing.justification ?? emptyJustification(),
         report: existing.report,
@@ -228,6 +243,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       past: [],
       future: [],
       conversation: [],
+      activity: [],
       results: [],
       previousResults: [],
       justification: emptyJustification(),
@@ -255,6 +271,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       past: [],
       future: [],
       conversation: [],
+      activity: [],
       results: [],
       report: null,
       attemptId: createId("attempt"),
@@ -281,6 +298,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       scenarioId: open.scenarioId,
       architecture: open.architecture,
       conversation: open.conversation,
+      activity: open.activity ?? [],
       results: open.results,
       justification: open.justification ?? emptyJustification(),
       report: open.report,
@@ -315,6 +333,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       attemptId: createId("attempt"),
       startedAt: new Date().toISOString(),
       conversation: [],
+      activity: [],
       past: [],
       future: [],
       report: null,
@@ -332,6 +351,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       past: [...get().past, current],
       future: [],
       architecture: result.architecture,
+      activity: nextActivity(get().activity, current, result.architecture, source === "assistant" ? "assistant" : "candidate", "mutation"),
       userMutations: get().userMutations + (source === "user" && command.type !== "move_component" ? 1 : 0),
       assistantMutations: get().assistantMutations + (source === "assistant" ? 1 : 0),
       selectedNodeId: result.createdId && command.type === "add_component" ? result.createdId : get().selectedNodeId,
@@ -344,6 +364,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     if (!previous) return;
     set({
       architecture: previous,
+      activity: nextActivity(get().activity, get().architecture, previous, "candidate", "undo"),
       past: get().past.slice(0, -1),
       future: [get().architecture, ...get().future],
     });
@@ -354,6 +375,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     if (!next) return;
     set({
       architecture: next,
+      activity: nextActivity(get().activity, get().architecture, next, "candidate", "redo"),
       future: get().future.slice(1),
       past: [...get().past, get().architecture],
     });
@@ -436,6 +458,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     set({
       conversation: [...state.conversation, { role: "user", text: message }, { role: "assistant", text: reply }],
       architecture: offline.architecture,
+      activity: changed ? nextActivity(state.activity, state.architecture, offline.architecture, "assistant", "mutation") : state.activity,
       past: changed ? [...state.past, state.architecture] : state.past,
       assistantMutations: state.assistantMutations + offline.mutations,
       future: changed ? [] : state.future,
@@ -484,6 +507,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       architecture: state.architecture,
       revisions: [...state.past, state.architecture],
       conversation: state.conversation,
+      activity: state.activity,
       results: state.results,
       justification: state.justification,
       report: state.report,

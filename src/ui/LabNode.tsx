@@ -6,6 +6,7 @@ export interface LabNodeData extends Record<string, unknown> {
   componentType: string;
   health: Health | "idle";
   metrics: string[];
+  mark?: "new" | "changed";
 }
 
 export type LabFlowNode = Node<LabNodeData, "lab">;
@@ -27,7 +28,14 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
       <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-sm font-medium leading-5 text-card-foreground">{data.label}</div>
+          <div className="flex items-center gap-1.5">
+            <div className="text-sm font-medium leading-5 text-card-foreground">{data.label}</div>
+            {data.mark && (
+              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground" data-testid={`node-mark-${data.label}`}>
+                {data.mark === "new" ? "New" : "Changed"}
+              </span>
+            )}
+          </div>
           <div className="mt-0.5 text-[11px] text-muted-foreground">{data.metrics.slice(0, 2).join(" · ")}</div>
         </div>
         <span className={`mt-1 size-2 shrink-0 rounded-full ${HEALTH_DOT[data.health]}`} aria-label={data.health} />

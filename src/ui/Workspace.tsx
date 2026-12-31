@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CATALOG, catalogEntry } from "../domain/catalog";
 import type { ComponentConfig } from "../domain/types";
+import { suggestedPrompts } from "../domain/activity";
 import { getScenario } from "../scenarios/catalog";
 import { useLabStore } from "../store/lab-store";
 import { CanvasPanel } from "./CanvasPanel";
@@ -40,6 +41,12 @@ export function Workspace() {
   const bottomRow = useRef<HTMLDivElement>(null);
   layoutRef.current = layout;
   const selected = store.architecture.nodes.find((node) => node.id === store.selectedNodeId) ?? null;
+  const prompts = suggestedPrompts({
+    mode: store.mode,
+    interviewLocked: store.interviewLocked && !store.reviewUnlocked,
+    scenario: scenario ?? null,
+    selectedLabel: selected?.label ?? null,
+  });
   const selectedEdge = store.architecture.edges.find((edge) => edge.id === store.selectedEdgeId) ?? null;
   const active = store.results.find((result) => result.testId === store.activeResultId) ?? store.results.at(-1);
   const previous = store.previousResults.find((result) => result.testId === active?.testId);
@@ -260,7 +267,24 @@ export function Workspace() {
                       {turn.text}
                     </div>
                   ))}
+                  {store.activity.map((entry) => (
+                    <div key={entry.id} className="rounded-xl border border-border/80 px-3 py-2" data-testid="activity-entry">
+                      <p className="text-xs text-muted-foreground">
+                        {entry.summary} · rev {entry.revision} · {entry.source === "assistant" ? "Assistant" : "You"}
+                      </p>
+                      <ul className="mt-1 space-y-0.5 text-sm leading-5">
+                        {entry.lines.map((line) => <li key={`${entry.id}-${line.text}`}>{line.text}</li>)}
+                      </ul>
+                    </div>
+                  ))}
                   <div ref={conversationEnd} />
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1" data-testid="suggested-prompts">
+                  {prompts.map((prompt) => (
+                    <Button key={prompt} size="sm" variant="ghost" onClick={() => void store.askAssistant(prompt)}>
+                      {prompt}
+                    </Button>
+                  ))}
                 </div>
                 <form
                   className="mt-3 flex gap-2"

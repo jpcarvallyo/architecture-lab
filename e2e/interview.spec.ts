@@ -229,6 +229,33 @@ test("header hides Commands and Command-K still opens the palette", async ({ pag
   await expect(page.getByRole("heading", { name: "Progress" })).toBeVisible();
 });
 
+test("canvas edits write a what-changed note and a temporary node mark", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("start-document-processing").click();
+  await page.getByTestId("add-worker").click();
+  await expect(page.getByTestId("activity-entry")).toContainText("What changed");
+  await expect(page.getByTestId("activity-entry")).toContainText("Added Background worker");
+  await expect(page.getByTestId("activity-entry")).toContainText("You");
+  await expect(page.getByTestId("node-mark-Background worker")).toHaveText("New");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByTestId("activity-entry").last()).toContainText("Undo");
+  await expect(page.getByTestId("node-Background worker")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Dashboard" }).click();
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("mode-interview").click();
+  await page.getByTestId("start-document-processing").click();
+  await expect(page.getByTestId("suggested-prompts")).toContainText("What does the prompt require?");
+  await expect(page.getByTestId("suggested-prompts")).not.toContainText("recommend");
+});
+
 test("campaign workflow failure is visible before protections are added", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {

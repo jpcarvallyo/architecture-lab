@@ -1,4 +1,5 @@
 import { openDB, type DBSchema } from "idb";
+import type { ActivityEntry } from "../domain/activity";
 import type { Architecture } from "../domain/types";
 import type { InterviewMode } from "../domain/types";
 import type { GradeReport, Justification } from "../grading/grade";
@@ -13,6 +14,7 @@ export interface AttemptRecord {
   architecture: Architecture;
   revisions: Architecture[];
   conversation: Array<{ role: "user" | "assistant"; text: string }>;
+  activity?: ActivityEntry[];
   results: TestOutcome[];
   justification: Justification | null;
   report: GradeReport | null;

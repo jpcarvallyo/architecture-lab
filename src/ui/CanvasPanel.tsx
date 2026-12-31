@@ -30,6 +30,7 @@ function pairError(sourceId: string | null | undefined, targetId: string | null 
 
 function CanvasInner() {
   const architecture = useLabStore((state) => state.architecture);
+  const activity = useLabStore((state) => state.activity);
   const results = useLabStore((state) => state.results);
   const activeResultId = useLabStore((state) => state.activeResultId);
   const selectedNodeId = useLabStore((state) => state.selectedNodeId);
@@ -49,11 +50,13 @@ function CanvasInner() {
   }, [edgeCount, fitView, nodeCount]);
 
   const active = results.find((result) => result.testId === activeResultId) ?? results.at(-1);
+  const latest = activity.at(-1);
 
   const nodes: LabFlowNode[] = useMemo(
     () =>
       architecture.nodes.map((node) => {
         const sample = active?.simulation.nodes.find((item) => item.nodeId === node.id);
+        const mark = latest?.newNodeIds.includes(node.id) ? "new" : latest?.changedNodeIds.includes(node.id) ? "changed" : undefined;
         return {
           id: node.id,
           type: "lab",
@@ -63,13 +66,14 @@ function CanvasInner() {
             label: node.label,
             componentType: node.type,
             health: sample?.health ?? "idle",
+            mark,
             metrics: sample
               ? [`${Math.round(sample.utilization * 100)}% util`, `${sample.latencyMs} ms`]
               : [`${node.config.replicas} ${node.config.replicas === 1 ? "replica" : "replicas"}`],
           },
         };
       }),
-    [architecture.nodes, active, selectedNodeId],
+    [architecture.nodes, active, selectedNodeId, latest],
   );
 
   const edges: Edge[] = useMemo(
