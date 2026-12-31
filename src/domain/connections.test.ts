@@ -44,6 +44,8 @@ describe("connection rules", () => {
     });
     expect(linked.ok).toBe(false);
     expect(linked.error).toContain("Client cannot connect to PostgreSQL");
+    expect(linked.error).toContain("Client can connect to");
+    expect(linked.error).toContain("data store");
     expect(linked.architecture.edges).toHaveLength(0);
   });
 });

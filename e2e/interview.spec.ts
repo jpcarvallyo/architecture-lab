@@ -115,9 +115,24 @@ test("handles connect compatible components and reject a client-to-database edge
   expect(attached.startGap).toBeLessThan(8);
   expect(attached.endGap).toBeLessThan(8);
 
+  await page.waitForTimeout(450);
+  const blockedSource = await page.getByTestId("handle-source-Client").boundingBox();
+  const blockedTarget = await page.getByTestId("handle-target-PostgreSQL").boundingBox();
+  if (!blockedSource || !blockedTarget) throw new Error("handles missing");
+  await page.mouse.move(blockedSource.x + blockedSource.width / 2, blockedSource.y + blockedSource.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(blockedTarget.x + blockedTarget.width / 2, blockedTarget.y + blockedTarget.height / 2, { steps: 12 });
+  await expect(page.getByTestId("connection-blocked")).toBeVisible();
+  await expect(page.getByTestId("connection-blocked")).toContainText("Client cannot connect to PostgreSQL");
+  await expect(page.getByTestId("connection-blocked")).toContainText("Client can connect to");
+  await page.mouse.up();
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+
   await connect(page, "Client", "PostgreSQL");
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
   await expect(page.getByTestId("connect-notice")).toContainText("Client cannot connect to PostgreSQL");
+  await expect(page.getByTestId("connect-notice")).toContainText("data store");
+  await expect(page.getByTestId("connection-blocked")).toHaveCount(0);
 });
 
 test("campaign workflow failure is visible before protections are added", async ({ page }) => {

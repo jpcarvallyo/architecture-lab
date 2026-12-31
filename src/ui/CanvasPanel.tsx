@@ -13,6 +13,7 @@ import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { connectionError } from "../domain/connections";
 import { useLabStore } from "../store/lab-store";
+import { ConnectionPickWhip } from "./ConnectionPickWhip";
 import { LabNode, type LabFlowNode } from "./LabNode";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
@@ -134,11 +135,15 @@ function CanvasInner() {
           fitView
           nodesConnectable
           connectionRadius={28}
+          connectionLineComponent={ConnectionPickWhip}
           onConnect={onConnect}
-          isValidConnection={(connection) => pairError(connection.source, connection.target) === null}
+          isValidConnection={(connection) => {
+            if (!connection.source || !connection.target) return true;
+            return pairError(connection.source, connection.target) === null;
+          }}
           onConnectEnd={(_, state) => {
             if (state.isValid === false && state.toNode) {
-              setNotice(pairError(state.fromNode?.id, state.toNode.id) ?? "Those components cannot connect");
+              setNotice(pairError(state.fromNode?.id, state.toNode.id) ?? "Those components cannot connect.");
             }
           }}
           onNodeClick={(_, node) => {

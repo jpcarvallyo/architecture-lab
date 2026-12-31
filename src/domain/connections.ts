@@ -106,12 +106,48 @@ export function connectionRole(type: ComponentType): Role {
   return ROLE[type];
 }
 
+const CAN_REACH: Record<Role, string> = {
+  source: "an edge, compute, queue, control, or agent component",
+  browser: "the page UI or an edge component",
+  edge: "another edge component, compute, a queue, cache, data store, replica, control, or agent component",
+  compute: "compute, a queue, cache, data store, replica, control, agent, safety, or model component",
+  queue: "compute, another queue, an agent component, or a browser consumer",
+  cache: "another cache, a data store, or a replica",
+  data: "a replica, standby, or queue",
+  replica: "a queue",
+  control: "an edge, compute, queue, cache, data store, control, or agent component",
+  agent: "an agent, model, retrieval, safety, data, cache, queue, compute, or control component",
+  model: "a trace collector",
+  retrieval: "another retrieval component, a model, data store, or cache",
+  safety: "another safety component, an agent, or compute",
+  ui: "another UI component, an edge component, or a cache",
+};
+
+const TARGET_LIMIT: Record<Role, string> = {
+  source: "A request source starts traffic and does not receive connections.",
+  browser: "A browser starts the page flow and does not receive this connection.",
+  edge: "An edge component accepts traffic from a client, browser, edge, or control component.",
+  compute: "Compute accepts work from a client, edge, queue, compute, control, agent, or safety component.",
+  queue: "A queue accepts work from a component that produces jobs.",
+  cache: "A cache is called after a component already has the request.",
+  data: "A data store is called by compute, cache, an edge, control, agent, or retrieval component.",
+  replica: "A replica or standby attaches to a primary database or a reader of stored data.",
+  control: "A control component sits on a request or agent path.",
+  agent: "An agent component is reached from a client, edge, queue, compute, control, or agent.",
+  model: "A model is called by an agent or by compute that already accepted the request.",
+  retrieval: "Retrieval components are called from an agent path.",
+  safety: "A safety component sits on an agent or compute path before a side effect.",
+  ui: "Browser UI components connect from the browser or from other UI components.",
+};
+
 export function connectionError(
   source: Pick<ArchitectureNode, "type" | "label">,
   target: Pick<ArchitectureNode, "type" | "label">,
 ): string | null {
-  if (ALLOWED[ROLE[source.type]].includes(ROLE[target.type])) return null;
-  return `${source.label} cannot connect to ${target.label}`;
+  const sourceRole = ROLE[source.type];
+  const targetRole = ROLE[target.type];
+  if (ALLOWED[sourceRole].includes(targetRole)) return null;
+  return `${source.label} cannot connect to ${target.label}. ${source.label} can connect to ${CAN_REACH[sourceRole]}. ${TARGET_LIMIT[targetRole]}`;
 }
 
 export function canConnect(sourceType: ComponentType, targetType: ComponentType): boolean {
