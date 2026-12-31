@@ -30,6 +30,7 @@ The workspace companion works offline and does not need a model key. An optional
 ## What is included
 
 - Scenario dashboard with guided, tutor, interview, sandbox, and failure-drill modes
+- Workspace layout: Requirements on the left, the architecture canvas in the center, the AI companion on the right, and the Inspector with Simulation along the bottom.
 - Typed component catalog and React Flow canvas. The plus button opens the catalog in a dialog. Drag a right handle onto a left handle, or use Connect. Components that cannot talk to each other are rejected. Clean up arranges the diagram left to right along the request path.
 - Deterministic simulation for capacity, queues, caches, databases, agent constraints, and browser render work
 - Three complete scenarios: campaign generation, multi-agent monitoring, and document processing

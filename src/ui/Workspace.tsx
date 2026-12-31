@@ -34,7 +34,7 @@ export function Workspace() {
   const [modelConfigured, setModelConfigured] = useState(false);
   const [mobilePane, setMobilePane] = useState<MobilePane>("canvas");
   const [layout, setLayout] = useState<PaneLayout>(() => (typeof window === "undefined" ? DEFAULT_LAYOUT : loadLayout()));
-  const conversationEnd = useRef<HTMLDivElement>(null);
+  const conversationLog = useRef<HTMLDivElement>(null);
   const layoutRef = useRef(layout);
   const dragOrigin = useRef(layout);
   const bottomRow = useRef<HTMLDivElement>(null);
@@ -62,8 +62,10 @@ export function Workspace() {
   }, []);
 
   useEffect(() => {
-    conversationEnd.current?.scrollIntoView({ block: "end" });
-  }, [store.conversation.length]);
+    const log = conversationLog.current;
+    if (!log || collapsed.assistant) return;
+    log.scrollTop = log.scrollHeight;
+  }, [collapsed.assistant, store.activity.length, store.conversation.length]);
 
   const updateLayout = (patch: Partial<PaneLayout>) => {
     setLayout((current) => clampLayout({ ...current, ...patch }, { width: window.innerWidth, height: window.innerHeight }));
@@ -93,8 +95,8 @@ export function Workspace() {
         </div>
       </div>
       <div className="flex gap-1 overflow-x-auto border-b border-border/80 px-2 py-1 lg:hidden">
-        {(["requirements", "canvas", "inspector", "assistant", "simulation"] as const).map((pane) => (
-          <Button key={pane} size="sm" variant={mobilePane === pane ? "default" : "ghost"} onClick={() => setMobilePane(pane)}>
+        {(["requirements", "canvas", "assistant", "inspector", "simulation"] as const).map((pane) => (
+          <Button key={pane} size="sm" variant={mobilePane === pane ? "default" : "ghost"} className="shrink-0" onClick={() => setMobilePane(pane)}>
             {pane}
           </Button>
         ))}
@@ -156,7 +158,7 @@ export function Workspace() {
             />
           </div>
         ) : null}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className={`min-h-0 min-w-0 flex-1 flex-col ${mobilePane === "requirements" || mobilePane === "assistant" ? "hidden lg:flex" : "flex"}`}>
           <SectionFrame
             title="Canvas"
             testId="canvas-section"
@@ -179,90 +181,95 @@ export function Workspace() {
           </div>
           <div
             ref={bottomRow}
-            className={`min-h-0 ${mobilePane === "assistant" || mobilePane === "simulation" ? "flex" : "hidden lg:flex"}`}
-            style={{ height: layout.bottom }}
+            className={`min-h-0 max-lg:flex-1 lg:h-[var(--bottom-pane)] ${mobilePane === "inspector" || mobilePane === "simulation" ? "flex" : "hidden lg:flex"}`}
+            style={{ ["--bottom-pane"]: `${layout.bottom}px` } as CSSProperties}
           >
             <SectionFrame
-              title="Assistant"
-              testId="assistant-panel"
-              collapsed={Boolean(collapsed.assistant)}
-              mobileVisible={mobilePane === "assistant"}
-              onToggle={() => store.togglePanel("assistant")}
-              className="min-h-0"
-              flush
-              style={{ width: collapsed.simulation || collapsed.assistant ? undefined : `${layout.assistant * 100}%` }}
+              title="Inspector"
+              testId="inspector-panel"
+              collapsed={Boolean(collapsed.inspector)}
+              mobileVisible={mobilePane === "inspector"}
+              onToggle={() => store.togglePanel("inspector")}
+              className={`min-h-0 max-lg:w-full max-lg:flex-1 ${collapsed.simulation || collapsed.inspector ? "lg:flex-1" : "lg:w-[var(--inspector-share)]"}`}
+              style={{ ["--inspector-share"]: `${layout.assistant * 100}%` } as CSSProperties}
             >
-              <div
-                className="flex h-full min-h-0 flex-col p-3"
-                style={{ width: collapsed.simulation ? "100%" : undefined }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs text-muted-foreground">
-                    {store.interviewLocked ? "Interviewer" : "Tutor"}
-                  </p>
-                  <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                    <input
-                      type="checkbox"
-                      data-testid="model-opt-in"
-                      checked={store.modelOptIn}
-                      disabled={!modelConfigured}
-                      onChange={(event) => store.setModelOptIn(event.target.checked)}
-                    />
-                    {modelConfigured ? "Model replies" : "Offline"}
+              {selected ? (
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">{selected.label}</p>
+                  <p className="text-xs text-muted-foreground">{catalogEntry(selected.type).summary}</p>
+                  {catalogEntry(selected.type).fields.map((field) => (
+                    <label key={field} className="block text-xs">
+                      {field}
+                      <Input
+                        data-testid={`prop-${selected.id}-${field}`}
+                        className="mt-1"
+                        value={String(selected.config[field])}
+                        onChange={(event) => {
+                          const current = selected.config[field];
+                          const raw = event.target.value;
+                          const value = typeof current === "number" ? Number(raw) : typeof current === "boolean" ? raw === "true" : raw;
+                          store.dispatch({
+                            type: "update_component",
+                            nodeId: selected.id,
+                            config: { [field]: value } as Partial<ComponentConfig>,
+                          });
+                        }}
+                      />
+                    </label>
+                  ))}
+                  <label className="block text-xs">Trust zone
+                    <Input className="mt-1" value={selected.trustZone} onChange={(event) => store.dispatch({ type: "update_component", nodeId: selected.id, trustZone: event.target.value })} />
                   </label>
-                </div>
-                <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-auto">
-                  {store.conversation.length === 0 && (
-                    <p className="text-sm leading-6 text-muted-foreground">
-                      {store.interviewLocked
-                        ? "Ask about the prompt, or name a change you want made."
-                        : "Ask whether this placement fits the requirement."}
-                    </p>
+                  <label className="block text-xs">Tenant scope
+                    <Input className="mt-1" value={selected.tenantScope} onChange={(event) => store.dispatch({ type: "update_component", nodeId: selected.id, tenantScope: event.target.value })} />
+                  </label>
+                  <label className="block text-xs">Data owner
+                    <Input className="mt-1" value={selected.dataOwner} onChange={(event) => store.dispatch({ type: "update_component", nodeId: selected.id, dataOwner: event.target.value })} />
+                  </label>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => store.dispatch({ type: "clone_component", nodeId: selected.id })}>Clone</Button>
+                    <Button size="sm" variant="destructive" data-testid="remove-component" onClick={() => store.dispatch({ type: "remove_component", nodeId: selected.id })}>Remove</Button>
+                  </div>
+                  {sample && (
+                    <div className="rounded border border-border p-2 text-xs">
+                      <p className="font-medium">{sample.health}</p>
+                      <p>{sample.detail}</p>
+                    </div>
                   )}
-                  {store.conversation.map((turn, index) => (
-                    <div key={`${turn.role}-${index}`} className={`max-w-[92%] rounded-2xl px-3 py-2 text-sm leading-5 ${turn.role === "user" ? "ml-auto bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
-                      {turn.text}
-                    </div>
-                  ))}
-                  {store.activity.map((entry) => (
-                    <div key={entry.id} className="rounded-xl border border-border/80 px-3 py-2" data-testid="activity-entry">
-                      <p className="text-xs text-muted-foreground">
-                        {entry.summary} · rev {entry.revision} · {entry.source === "assistant" ? "Assistant" : "You"}
-                      </p>
-                      <ul className="mt-1 space-y-0.5 text-sm leading-5">
-                        {entry.lines.map((line) => <li key={`${entry.id}-${line.text}`}>{line.text}</li>)}
-                      </ul>
-                    </div>
-                  ))}
-                  <div ref={conversationEnd} />
                 </div>
-                <div className="mt-2 flex flex-wrap gap-1" data-testid="suggested-prompts">
-                  {prompts.map((prompt) => (
-                    <Button key={prompt} size="sm" variant="ghost" onClick={() => void store.askAssistant(prompt)}>
-                      {prompt}
-                    </Button>
-                  ))}
+              ) : selectedEdge ? (
+                <div className="space-y-2 text-sm">
+                  <p>Connection {selectedEdge.source} → {selectedEdge.target}</p>
+                  <Input value={selectedEdge.label} onChange={(event) => store.dispatch({ type: "label_edge", edgeId: selectedEdge.id, label: event.target.value })} />
+                  <Button size="sm" variant="outline" onClick={() => store.dispatch({ type: "label_edge", edgeId: selectedEdge.id, label: selectedEdge.label, kind: selectedEdge.kind === "sync" ? "async" : "sync" })}>
+                    Mark {selectedEdge.kind === "sync" ? "async" : "sync"}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => store.dispatch({ type: "label_edge", edgeId: selectedEdge.id, label: selectedEdge.label, boundary: "trust" })}>Trust boundary</Button>
+                  <Button size="sm" variant="destructive" onClick={() => store.dispatch({ type: "disconnect_components", edgeId: selectedEdge.id })}>Disconnect</Button>
                 </div>
-                <form
-                  className="mt-3 flex gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!message.trim()) return;
-                    void store.askAssistant(message);
-                    setMessage("");
+              ) : (
+                <p className="text-sm leading-6 text-muted-foreground">Select a component to edit its capacity, or a connection to change how it runs.</p>
+              )}
+              {store.architecture.nodes.length >= 2 && (
+                <Button
+                  className="mt-4"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const ids = store.architecture.nodes.slice(0, 2).map((node) => node.id);
+                    if (ids.length === 2) store.dispatch({ type: "group_components", nodeIds: ids, label: "Group" });
                   }}
                 >
-                  <Input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Ask about this design" data-testid="assistant-input" />
-                  <Button type="submit">Send</Button>
-                </form>
-              </div>
+                  Group first two
+                </Button>
+              )}
             </SectionFrame>
-            {!collapsed.assistant && !collapsed.simulation && (
+            {!collapsed.inspector && !collapsed.simulation && (
               <div className="flex self-stretch" onPointerDown={beginDrag}>
                 <ResizeHandle
                   orientation="vertical"
-                  label="Resize assistant and simulation"
-                  testId="resize-assistant"
+                  label="Resize inspector and simulation"
+                  testId="resize-inspector"
                   onDrag={(delta) => {
                     const width = bottomRow.current?.clientWidth ?? 1;
                     updateLayout({ assistant: dragOrigin.current.assistant + delta / width });
@@ -277,7 +284,7 @@ export function Workspace() {
               collapsed={Boolean(collapsed.simulation)}
               mobileVisible={mobilePane === "simulation"}
               onToggle={() => store.togglePanel("simulation")}
-              className="min-h-0 min-w-0 flex-1"
+              className="min-h-0 min-w-0 flex-1 max-lg:w-full"
             >
               <p className="text-[11px] text-muted-foreground">Simulated workload. These numbers are teaching estimates.</p>
               <div className="mt-2 flex flex-wrap gap-2">
@@ -352,99 +359,91 @@ export function Workspace() {
             </SectionFrame>
           </div>
         </div>
-        {!collapsed.inspector && (
+        {!collapsed.assistant && (
           <div className="flex self-stretch" onPointerDown={beginDrag}>
             <ResizeHandle
               orientation="vertical"
-              label="Resize the inspector"
-              testId="resize-inspector"
+              label="Resize the assistant"
+              testId="resize-assistant"
               onDrag={(delta) => updateLayout({ right: dragOrigin.current.right - delta })}
               onReset={() => updateLayout({ right: DEFAULT_LAYOUT.right })}
             />
           </div>
         )}
         <div
-          className={`min-h-0 ${collapsed.inspector ? "lg:w-8" : "lg:w-[var(--right-pane)]"}`}
+          className={`min-h-0 flex-col ${mobilePane === "assistant" ? "flex flex-1" : "hidden lg:flex"} ${collapsed.assistant ? "lg:w-8 lg:flex-none" : "lg:w-[var(--right-pane)] lg:flex-none"}`}
           style={{ ["--right-pane"]: `${layout.right}px` } as CSSProperties}
         >
           <SectionFrame
-            title="Inspector"
-            testId="inspector-panel"
-            collapsed={Boolean(collapsed.inspector)}
-            mobileVisible={mobilePane === "inspector"}
-            onToggle={() => store.togglePanel("inspector")}
+            title="Assistant"
+            testId="assistant-panel"
+            collapsed={Boolean(collapsed.assistant)}
+            mobileVisible={mobilePane === "assistant"}
+            onToggle={() => store.togglePanel("assistant")}
             className="h-full"
+            flush
           >
-            {selected ? (
-              <div className="space-y-2">
-                <p className="text-sm font-medium">{selected.label}</p>
-                <p className="text-xs text-muted-foreground">{catalogEntry(selected.type).summary}</p>
-                {catalogEntry(selected.type).fields.map((field) => (
-                  <label key={field} className="block text-xs">
-                    {field}
-                    <Input
-                      data-testid={`prop-${selected.id}-${field}`}
-                      className="mt-1"
-                      value={String(selected.config[field])}
-                      onChange={(event) => {
-                        const current = selected.config[field];
-                        const raw = event.target.value;
-                        const value = typeof current === "number" ? Number(raw) : typeof current === "boolean" ? raw === "true" : raw;
-                        store.dispatch({
-                          type: "update_component",
-                          nodeId: selected.id,
-                          config: { [field]: value } as Partial<ComponentConfig>,
-                        });
-                      }}
-                    />
-                  </label>
-                ))}
-                <label className="block text-xs">Trust zone
-                  <Input className="mt-1" value={selected.trustZone} onChange={(event) => store.dispatch({ type: "update_component", nodeId: selected.id, trustZone: event.target.value })} />
+            <div className="flex h-full min-h-0 flex-col p-3">
+              <div className="flex shrink-0 items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  {store.interviewLocked ? "Interviewer" : "Tutor"}
+                </p>
+                <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    data-testid="model-opt-in"
+                    checked={store.modelOptIn}
+                    disabled={!modelConfigured}
+                    onChange={(event) => store.setModelOptIn(event.target.checked)}
+                  />
+                  {modelConfigured ? "Model replies" : "Offline"}
                 </label>
-                <label className="block text-xs">Tenant scope
-                  <Input className="mt-1" value={selected.tenantScope} onChange={(event) => store.dispatch({ type: "update_component", nodeId: selected.id, tenantScope: event.target.value })} />
-                </label>
-                <label className="block text-xs">Data owner
-                  <Input className="mt-1" value={selected.dataOwner} onChange={(event) => store.dispatch({ type: "update_component", nodeId: selected.id, dataOwner: event.target.value })} />
-                </label>
-                <div className="flex gap-2">
-                  <Button size="sm" variant="outline" onClick={() => store.dispatch({ type: "clone_component", nodeId: selected.id })}>Clone</Button>
-                  <Button size="sm" variant="destructive" data-testid="remove-component" onClick={() => store.dispatch({ type: "remove_component", nodeId: selected.id })}>Remove</Button>
-                </div>
-                {sample && (
-                  <div className="rounded border border-border p-2 text-xs">
-                    <p className="font-medium">{sample.health}</p>
-                    <p>{sample.detail}</p>
-                  </div>
+              </div>
+              <div ref={conversationLog} data-testid="assistant-conversation" className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
+                {store.conversation.length === 0 && (
+                  <p className="text-sm leading-6 text-muted-foreground">
+                    {store.interviewLocked
+                      ? "Ask about the prompt, or name a change you want made."
+                      : "Ask whether this placement fits the requirement."}
+                  </p>
                 )}
+                {store.conversation.map((turn, index) => (
+                  <div key={`${turn.role}-${index}`} className={`max-w-[92%] rounded-2xl px-3 py-2 text-sm leading-5 ${turn.role === "user" ? "ml-auto bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
+                    {turn.text}
+                  </div>
+                ))}
+                {store.activity.map((entry) => (
+                  <div key={entry.id} className="rounded-xl border border-border/80 px-3 py-2" data-testid="activity-entry">
+                    <p className="text-xs text-muted-foreground">
+                      {entry.summary} · rev {entry.revision} · {entry.source === "assistant" ? "Assistant" : "You"}
+                    </p>
+                    <ul className="mt-1 space-y-0.5 text-sm leading-5">
+                      {entry.lines.map((line) => <li key={`${entry.id}-${line.text}`}>{line.text}</li>)}
+                    </ul>
+                  </div>
+                ))}
               </div>
-            ) : selectedEdge ? (
-              <div className="space-y-2 text-sm">
-                <p>Connection {selectedEdge.source} → {selectedEdge.target}</p>
-                <Input value={selectedEdge.label} onChange={(event) => store.dispatch({ type: "label_edge", edgeId: selectedEdge.id, label: event.target.value })} />
-                <Button size="sm" variant="outline" onClick={() => store.dispatch({ type: "label_edge", edgeId: selectedEdge.id, label: selectedEdge.label, kind: selectedEdge.kind === "sync" ? "async" : "sync" })}>
-                  Mark {selectedEdge.kind === "sync" ? "async" : "sync"}
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => store.dispatch({ type: "label_edge", edgeId: selectedEdge.id, label: selectedEdge.label, boundary: "trust" })}>Trust boundary</Button>
-                <Button size="sm" variant="destructive" onClick={() => store.dispatch({ type: "disconnect_components", edgeId: selectedEdge.id })}>Disconnect</Button>
+              <div className="mt-2 flex shrink-0 flex-wrap gap-1" data-testid="suggested-prompts">
+                {prompts.map((prompt) => (
+                  <Button key={prompt} size="sm" variant="ghost" onClick={() => void store.askAssistant(prompt)}>
+                    {prompt}
+                  </Button>
+                ))}
               </div>
-            ) : (
-              <p className="text-sm leading-6 text-muted-foreground">Select a component to edit its capacity, or a connection to change how it runs.</p>
-            )}
-            {store.architecture.nodes.length >= 2 && (
-              <Button
-                className="mt-4"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  const ids = store.architecture.nodes.slice(0, 2).map((node) => node.id);
-                  if (ids.length === 2) store.dispatch({ type: "group_components", nodeIds: ids, label: "Group" });
+              <form
+                data-testid="assistant-composer"
+                className="mt-3 flex shrink-0 gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!message.trim()) return;
+                  void store.askAssistant(message);
+                  setMessage("");
                 }}
               >
-                Group first two
-              </Button>
-            )}
+                <Input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Ask about this design" data-testid="assistant-input" />
+                <Button type="submit">Send</Button>
+              </form>
+            </div>
           </SectionFrame>
         </div>
       </div>

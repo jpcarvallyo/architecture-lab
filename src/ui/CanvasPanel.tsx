@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -44,6 +44,7 @@ function CanvasInner() {
   const { fitView } = useReactFlow();
   const [notice, setNotice] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const canvasRenders = useRef(0);
   const nodeCount = architecture.nodes.length;
   const edgeCount = architecture.edges.length;
 
@@ -51,6 +52,11 @@ function CanvasInner() {
     const timer = window.setTimeout(() => fitView({ ...FIT_VIEW, duration: 200 }), 120);
     return () => window.clearTimeout(timer);
   }, [edgeCount, fitView, nodeCount]);
+
+  useEffect(() => {
+    canvasRenders.current += 1;
+    canvasRef.current?.setAttribute("data-canvas-renders", String(canvasRenders.current));
+  });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -203,10 +209,10 @@ function CanvasInner() {
   );
 }
 
-export function CanvasPanel() {
+export const CanvasPanel = memo(function CanvasPanel() {
   return (
     <ReactFlowProvider>
       <CanvasInner />
     </ReactFlowProvider>
   );
-}
+});
