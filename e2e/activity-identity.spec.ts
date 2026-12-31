@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { addComponent } from "./add-component";
 
 async function activityIds(page: import("@playwright/test").Page): Promise<string[]> {
   return page.evaluate(async () => {
@@ -24,7 +25,7 @@ test("activity identities stay unique across undo, redo, and reload", async ({ p
   });
   await page.reload();
   await page.getByTestId("start-document-processing").click();
-  await page.getByTestId("add-worker").click();
+  await addComponent(page, "worker");
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Redo" }).click();
   await page.getByRole("button", { name: "Undo" }).click();

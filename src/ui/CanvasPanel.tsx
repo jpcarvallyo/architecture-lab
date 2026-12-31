@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -13,10 +13,12 @@ import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { connectionError } from "../domain/connections";
 import { useLabStore } from "../store/lab-store";
+import { AddComponentDialog } from "./AddComponentDialog";
 import { ConnectionPickWhip } from "./ConnectionPickWhip";
 import { LabNode, type LabFlowNode } from "./LabNode";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
+const FIT_VIEW = { padding: "16%", maxZoom: 1, minZoom: 0.35 } as const;
 
 function pairError(sourceId: string | null | undefined, targetId: string | null | undefined): string | null {
   if (!sourceId || !targetId) return "Drop the connection on another component";
@@ -41,13 +43,32 @@ function CanvasInner() {
   const dispatch = useLabStore((state) => state.dispatch);
   const { fitView } = useReactFlow();
   const [notice, setNotice] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const nodeCount = architecture.nodes.length;
   const edgeCount = architecture.edges.length;
 
   useEffect(() => {
-    const timer = window.setTimeout(() => fitView({ padding: 0.16, duration: 200, maxZoom: 1, minZoom: 0.9 }), 120);
+    const timer = window.setTimeout(() => fitView({ ...FIT_VIEW, duration: 200 }), 120);
     return () => window.clearTimeout(timer);
   }, [edgeCount, fitView, nodeCount]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        if (canvas.clientWidth < 40 || canvas.clientHeight < 40) return;
+        void fitView(FIT_VIEW);
+      });
+    });
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      window.cancelAnimationFrame(frame);
+    };
+  }, [fitView]);
 
   const active = results.find((result) => result.testId === activeResultId) ?? results.at(-1);
   const latest = activity.at(-1);
@@ -111,6 +132,7 @@ function CanvasInner() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 px-3 pb-2">
+        <AddComponentDialog />
         <Button
           size="sm"
           variant={connectFromId ? "default" : "ghost"}
@@ -119,7 +141,7 @@ function CanvasInner() {
         >
           {connectFromId ? "Connecting…" : "Connect"}
         </Button>
-        <Button size="sm" variant="ghost" data-testid="fit-canvas" onClick={() => fitView({ padding: 0.16, maxZoom: 1, minZoom: 0.9 })}>
+        <Button size="sm" variant="ghost" data-testid="fit-canvas" onClick={() => fitView(FIT_VIEW)}>
           Fit
         </Button>
         <Button
@@ -129,7 +151,7 @@ function CanvasInner() {
           disabled={nodeCount === 0}
           onClick={() => {
             dispatch({ type: "layout_diagram" });
-            window.setTimeout(() => fitView({ padding: 0.16, duration: 200, maxZoom: 1, minZoom: 0.9 }), 40);
+            window.setTimeout(() => fitView({ ...FIT_VIEW, duration: 200 }), 40);
           }}
         >
           Clean up
@@ -138,13 +160,13 @@ function CanvasInner() {
           {notice ?? "Drag a handle onto another component to connect."}
         </span>
       </div>
-      <div className="min-h-0 flex-1" data-testid="architecture-canvas">
+      <div ref={canvasRef} className="min-h-0 flex-1" data-testid="architecture-canvas">
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
           fitView
-          minZoom={0.9}
+          minZoom={0.35}
           maxZoom={1.25}
           nodesConnectable
           connectionRadius={28}

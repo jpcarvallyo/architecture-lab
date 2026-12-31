@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { modelCompanionAvailable } from "../ai/companion-client";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { CATALOG, catalogEntry } from "../domain/catalog";
+import { catalogEntry } from "../domain/catalog";
 import type { ComponentConfig } from "../domain/types";
 import { suggestedPrompts } from "../domain/activity";
 import { getScenario } from "../scenarios/catalog";
@@ -25,12 +25,11 @@ const JUSTIFICATION_FIELDS = [
   ["unresolved", "What remains unresolved?"],
 ] as const;
 
-type MobilePane = "catalog" | "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
+type MobilePane = "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
 
 export function Workspace() {
   const store = useLabStore();
   const scenario = store.scenarioId ? getScenario(store.scenarioId) : null;
-  const [query, setQuery] = useState("");
   const [message, setMessage] = useState("");
   const [modelConfigured, setModelConfigured] = useState(false);
   const [mobilePane, setMobilePane] = useState<MobilePane>("canvas");
@@ -50,11 +49,6 @@ export function Workspace() {
   const selectedEdge = store.architecture.edges.find((edge) => edge.id === store.selectedEdgeId) ?? null;
   const active = store.results.find((result) => result.testId === store.activeResultId) ?? store.results.at(-1);
   const previous = store.previousResults.find((result) => result.testId === active?.testId);
-
-  const catalog = useMemo(() => {
-    const lower = query.toLowerCase();
-    return CATALOG.filter((entry) => entry.label.toLowerCase().includes(lower) || entry.type.includes(lower));
-  }, [query]);
 
   const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
   const collapsed = store.collapsed;
@@ -99,7 +93,7 @@ export function Workspace() {
         </div>
       </div>
       <div className="flex gap-1 overflow-x-auto border-b border-border/80 px-2 py-1 lg:hidden">
-        {(["catalog", "requirements", "canvas", "inspector", "assistant", "simulation"] as const).map((pane) => (
+        {(["requirements", "canvas", "inspector", "assistant", "simulation"] as const).map((pane) => (
           <Button key={pane} size="sm" variant={mobilePane === pane ? "default" : "ghost"} onClick={() => setMobilePane(pane)}>
             {pane}
           </Button>
@@ -107,47 +101,10 @@ export function Workspace() {
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <div
-          className={`min-h-0 flex-col lg:w-[var(--left-pane)] ${mobilePane === "catalog" || mobilePane === "requirements" ? "flex" : "hidden lg:flex"}`}
+          className={`min-h-0 flex-col lg:w-[var(--left-pane)] ${mobilePane === "requirements" ? "flex" : "hidden lg:flex"}`}
           style={{ ["--left-pane"]: `${layout.left}px` } as CSSProperties}
         >
           <div className="flex min-h-0 flex-1 flex-col">
-            <SectionFrame
-              title="Add component"
-              testId="catalog-panel"
-              collapsed={Boolean(collapsed.catalog)}
-              mobileVisible={mobilePane === "catalog"}
-              onToggle={() => store.togglePanel("catalog")}
-              className={collapsed.requirements ? "min-h-0 flex-1" : ""}
-              flush
-            >
-              <div className="flex h-full min-h-0 flex-col p-3" style={{ height: collapsed.requirements ? "100%" : layout.catalog }}>
-                <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter catalog" data-testid="catalog-filter" />
-                <div className="mt-2 min-h-0 flex-1 space-y-1 overflow-auto">
-                  {catalog.map((entry) => (
-                    <button
-                      key={entry.type}
-                      type="button"
-                      data-testid={`add-${entry.type}`}
-                      className="block w-full rounded-lg px-2 py-1.5 text-left text-sm text-foreground/90 hover:bg-muted"
-                      onClick={() => store.dispatch({ type: "add_component", componentType: entry.type })}
-                    >
-                      {entry.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </SectionFrame>
-            {!collapsed.catalog && !collapsed.requirements && (
-              <div onPointerDown={beginDrag}>
-                <ResizeHandle
-                  orientation="horizontal"
-                  label="Resize catalog and requirements"
-                  testId="resize-catalog"
-                  onDrag={(delta) => updateLayout({ catalog: dragOrigin.current.catalog + delta })}
-                  onReset={() => updateLayout({ catalog: DEFAULT_LAYOUT.catalog })}
-                />
-              </div>
-            )}
             <SectionFrame
               title="Requirements"
               testId="requirements-panel"
@@ -188,7 +145,7 @@ export function Workspace() {
             </SectionFrame>
           </div>
         </div>
-        {!collapsed.catalog || !collapsed.requirements ? (
+        {!collapsed.requirements ? (
           <div className="flex self-stretch" onPointerDown={beginDrag}>
             <ResizeHandle
               orientation="vertical"

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { addComponent } from "./add-component";
 
 async function mockCompanion(page: Page, reply: string) {
   let release: (() => void) | undefined;
@@ -50,7 +51,7 @@ test("a pending model reply does not overwrite a newer graph change", async ({ p
   await page.getByTestId("assistant-input").fill("Does this placement fit the requirement?");
   await page.getByRole("button", { name: "Send" }).click();
   await companion.waitForRequests(1);
-  await page.getByTestId("add-worker").click();
+  await addComponent(page, "worker");
   companion.release();
   await expect(page.getByTestId("assistant-panel")).toContainText("Which requirement does this placement serve?");
   await expect(page.getByTestId("node-Background worker")).toBeVisible();

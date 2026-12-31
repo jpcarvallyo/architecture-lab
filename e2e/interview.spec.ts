@@ -1,8 +1,5 @@
 import { expect, test } from "@playwright/test";
-
-async function add(page: import("@playwright/test").Page, type: string) {
-  await page.getByTestId(`add-${type}`).click();
-}
+import { addComponent as add } from "./add-component";
 
 async function connect(page: import("@playwright/test").Page, fromLabel: string, toLabel: string) {
   await page.getByTestId(`node-${fromLabel}`).click();
@@ -135,6 +132,27 @@ test("handles connect compatible components and reject a client-to-database edge
   await expect(page.getByTestId("connection-blocked")).toHaveCount(0);
 });
 
+test("plus button opens the component catalog and the side catalog is gone", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("start-agent-monitor").click();
+  await expect(page.getByTestId("catalog-panel")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add component" })).toBeVisible();
+  await page.getByTestId("add-component").click();
+  await expect(page.getByTestId("add-component-dialog")).toBeVisible();
+  await expect(page.getByTestId("add-component-dialog")).toContainText("Client");
+  await expect(page.getByTestId("add-component-dialog")).toContainText("API gateway");
+  await page.getByTestId("catalog-filter").fill("postgres");
+  await expect(page.getByTestId("add-postgres")).toBeVisible();
+  await expect(page.getByTestId("add-client")).toHaveCount(0);
+  await page.getByTestId("add-postgres").click();
+  await expect(page.getByTestId("add-component-dialog")).toHaveCount(0);
+  await expect(page.getByTestId("node-PostgreSQL")).toBeVisible();
+});
+
 test("workspace sections resize and collapse", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
@@ -145,8 +163,8 @@ test("workspace sections resize and collapse", async ({ page }) => {
   });
   await page.reload();
   await page.getByTestId("start-document-processing").click();
-  const catalog = page.getByTestId("catalog-panel");
-  const before = await catalog.boundingBox();
+  const requirements = page.getByTestId("requirements-panel");
+  const before = await requirements.boundingBox();
   const handle = page.getByTestId("resize-left");
   const box = await handle.boundingBox();
   if (!before || !box) throw new Error("layout missing");
@@ -154,7 +172,7 @@ test("workspace sections resize and collapse", async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 64, box.y + 48, { steps: 6 });
   await page.mouse.up();
-  const after = await catalog.boundingBox();
+  const after = await requirements.boundingBox();
   expect(after?.width ?? 0).toBeGreaterThan(before.width + 40);
 
   await page.getByTestId("simulation-panel").getByRole("button", { name: "Collapse" }).click();
@@ -172,12 +190,12 @@ test("tutor and locked interview companions stay distinct across reload", async 
 
   await page.getByTestId("mode-tutor").click();
   await page.getByTestId("start-document-processing").click();
-  await page.getByTestId("add-worker").click();
+  await add(page, "worker");
   await page.getByTestId("assistant-input").fill("Does this make sense here?");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByTestId("assistant-panel").getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("assistant-panel")).toContainText("Which requirement");
   await page.getByTestId("assistant-input").fill("I'm stuck, recommend what to add");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByTestId("assistant-panel").getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("assistant-panel")).toContainText("Recommendation:");
 
   await page.getByRole("button", { name: "Dashboard" }).click();
@@ -189,10 +207,10 @@ test("tutor and locked interview companions stay distinct across reload", async 
   await page.getByTestId("start-document-processing").click();
   await expect(page.getByTestId("session-mode")).toHaveText("interview locked");
   await page.getByTestId("assistant-input").fill("add a queue");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByTestId("assistant-panel").getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("node-Message queue")).toBeVisible();
   await page.getByTestId("assistant-input").fill("How would a staff engineer place the worker behind the client?");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByTestId("assistant-panel").getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("assistant-panel")).toContainText("will not confirm a design");
   await expect(page.getByTestId("assistant-panel")).not.toContainText("Recommendation:");
 
@@ -213,7 +231,7 @@ test("tutor and locked interview companions stay distinct across reload", async 
   await page.getByTestId("open-review").click();
   await expect(page.getByTestId("session-mode")).toHaveText("review");
   await page.getByTestId("assistant-input").fill("I'm stuck, recommend what to add");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByTestId("assistant-panel").getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("assistant-panel")).toContainText("Recommendation:");
 });
 
@@ -236,9 +254,9 @@ test("clean up arranges a scattered diagram and undo restores it", async ({ page
   });
   await page.reload();
   await page.getByTestId("start-document-processing").click();
-  await page.getByTestId("add-client").click();
-  await page.getByTestId("add-worker").click();
-  await page.getByTestId("add-postgres").click();
+  await add(page, "client");
+  await add(page, "worker");
+  await add(page, "postgres");
   await page.getByTestId("node-Client").click();
   await page.getByTestId("connect-mode").click();
   await page.getByTestId("node-Background worker").click();
@@ -271,7 +289,7 @@ test("canvas edits write a what-changed note and a temporary node mark", async (
   });
   await page.reload();
   await page.getByTestId("start-document-processing").click();
-  await page.getByTestId("add-worker").click();
+  await add(page, "worker");
   await expect(page.getByTestId("activity-entry")).toContainText("What changed");
   await expect(page.getByTestId("activity-entry")).toContainText("Added Background worker");
   await expect(page.getByTestId("activity-entry")).toContainText("You");

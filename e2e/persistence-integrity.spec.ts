@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { addComponent } from "./add-component";
 
 type StoredAttempt = {
   id: string;
@@ -60,9 +61,9 @@ test("a held attempt keeps its architecture and activity after another attempt o
   if (!attemptA) throw new Error("missing attempt A");
   const control = await persistenceControl(page);
   await control.hold(attemptA.id);
-  await page.getByTestId("add-worker").click();
+  await addComponent(page, "worker");
   await expect(page.getByTestId("node-Background worker")).toBeVisible();
-  await page.getByTestId("add-redis-cache").click();
+  await addComponent(page, "redis-cache");
   await expect(page.getByTestId("node-Redis cache")).toBeVisible();
   await page.getByRole("button", { name: "Dashboard" }).click();
   await page.getByTestId("start-campaign-generation").click();
@@ -89,7 +90,7 @@ test("abandoning a held interview leaves the original attempt abandoned", async 
   if (!original) throw new Error("missing interview attempt");
   const control = await persistenceControl(page);
   await control.hold(original.id);
-  await page.getByTestId("add-client").click();
+  await addComponent(page, "client");
   await page.getByTestId("abandon-to-tutor").click();
   await control.release();
   await expect(page.getByTestId("session-mode")).toHaveText("tutor");
