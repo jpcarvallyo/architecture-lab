@@ -24,7 +24,7 @@ export interface LessonCompanionRequest {
   history: Array<{ role: "user" | "assistant"; text: string }>;
   context: {
     kind: "lesson";
-    step: "predict" | "watch" | "fix" | "explain" | "apply";
+    step: "predict" | "watch" | "fix" | "explain" | "apply" | "handbook";
     facts: Record<string, unknown>;
     concept: {
       title: string;

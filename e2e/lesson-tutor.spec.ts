@@ -108,6 +108,27 @@ test("a locked interview shows no tutor and sends no request", async ({ page }) 
   expect(posts).toEqual([]);
 });
 
+test("the handbook tutor answers from library text and has no show button", async ({ page }) => {
+  await page.goto("/concepts/isolation");
+  await expect(page.getByTestId("concept-page")).toBeVisible();
+  await page.getByTestId("concept-tutor-toggle").click();
+  await expect(page.getByTestId("lesson-tutor")).toBeVisible();
+  await expect(page.getByText("On screen: Isolation")).toBeVisible();
+  await page.getByRole("button", { name: "What problem does this solve?" }).click();
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).toContainText("What problem does this solve?");
+  await expect(page.getByRole("button", { name: /Show me/ })).toHaveCount(0);
+});
+
+test("the backpressure Reference view includes the handbook tutor", async ({ page }) => {
+  await openLesson(page);
+  await page.getByTestId("lesson-reference").click();
+  await expect(page.getByTestId("concept-page")).toBeVisible();
+  await page.getByTestId("concept-tutor-toggle").click();
+  await expect(page.getByText("On screen: Backpressure")).toBeVisible();
+  await page.getByRole("button", { name: "Give me an everyday example" }).click();
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).toContainText("A kitchen has four burners.");
+});
+
 test("the tutor works by keyboard and stays on a 390px screen without sideways scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openLesson(page);

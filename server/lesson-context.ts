@@ -1,4 +1,4 @@
-const LESSON_STEPS = ["predict", "watch", "fix", "explain", "apply"] as const;
+const LESSON_STEPS = ["predict", "watch", "fix", "explain", "apply", "handbook"] as const;
 const LESSON_KEYS = ["kind", "step", "facts", "concept", "interviewLocked", "watchDone", "pickedRight"] as const;
 const CONCEPT_KEYS = ["title", "constraint", "pattern", "tradeoff", "whenToUse", "analogy", "summary"] as const;
 
