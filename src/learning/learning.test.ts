@@ -55,7 +55,9 @@ describe("review schedule", () => {
 
 describe("lesson content", () => {
   it("has one question per concept and points at real records", () => {
-    expect(CONCEPT_QUESTIONS.map((item) => item.id).sort()).toEqual(CONCEPTS.map((item) => item.id).sort());
+    expect(CONCEPT_QUESTIONS.map((item) => item.id)).toEqual(CONCEPTS.map((item) => item.id));
+    expect(new Set(CONCEPT_QUESTIONS.map((item) => item.id)).size).toBe(CONCEPTS.length);
+    expect(CONCEPTS.find((item) => item.id === "durable-execution")?.track).toBe("agentic");
     expect(getScenario(BACKPRESSURE.scenarioId)).toBeTruthy();
     expect(BACKPRESSURE.apply.options.filter((option) => option.correct)).toHaveLength(1);
   });
