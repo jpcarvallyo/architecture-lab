@@ -135,6 +135,33 @@ test("handles connect compatible components and reject a client-to-database edge
   await expect(page.getByTestId("connection-blocked")).toHaveCount(0);
 });
 
+test("workspace sections resize and collapse", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+    localStorage.removeItem("architecture-lab-layout");
+  });
+  await page.reload();
+  await page.getByTestId("start-document-processing").click();
+  const catalog = page.getByTestId("catalog-panel");
+  const before = await catalog.boundingBox();
+  const handle = page.getByTestId("resize-left");
+  const box = await handle.boundingBox();
+  if (!before || !box) throw new Error("layout missing");
+  await page.mouse.move(box.x + box.width / 2, box.y + 48);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 64, box.y + 48, { steps: 6 });
+  await page.mouse.up();
+  const after = await catalog.boundingBox();
+  expect(after?.width ?? 0).toBeGreaterThan(before.width + 40);
+
+  await page.getByTestId("simulation-panel").getByRole("button", { name: "Collapse" }).click();
+  await expect(page.getByTestId("simulation-panel")).toHaveCount(0);
+  await page.getByRole("button", { name: "Simulation", exact: true }).click();
+  await expect(page.getByTestId("simulation-panel")).toBeVisible();
+});
+
 test("campaign workflow failure is visible before protections are added", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {
