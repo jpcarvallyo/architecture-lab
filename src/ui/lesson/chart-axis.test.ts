@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import { fixChartMax } from "../../learning/lab-display";
 import { formatWait, GOAL_SECONDS, runQueue, START } from "../../learning/queue-model";
 import { GUESS_MAX_SECONDS } from "../../learning/guess";
-import { chartAxisMarks, labelMatchesPosition } from "./chart-axis";
+import { CHART_LEFT_CLASS, chartAxisMarks, labelMatchesPosition } from "./chart-axis";
 
 describe("wait chart axis labels", () => {
+  it("leaves enough left margin for a 2 min 20 s label", () => {
+    expect(CHART_LEFT_CLASS).toBe("ml-[80px]");
+  });
+
   it("keeps 1 min and 2 min on Predict and Watch", () => {
     const marks = chartAxisMarks({ mode: "predict", maxWait: GUESS_MAX_SECONDS, longestWait: 0 });
     expect(marks.map((mark) => mark.label)).toEqual(["1 min", "2 min"]);

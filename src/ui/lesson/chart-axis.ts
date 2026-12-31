@@ -1,6 +1,7 @@
 import { formatWait, GOAL_SECONDS } from "../../learning/queue-model";
 
 export const CHART_HEIGHT = 300;
+export const CHART_LEFT_CLASS = "ml-[80px]";
 const LABEL_OVERLAP_PX = 18;
 const PREDICT_MARKS = [0.4, 0.8] as const;
 

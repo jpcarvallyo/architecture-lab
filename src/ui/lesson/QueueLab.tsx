@@ -1,5 +1,6 @@
 import { arrivingNote, filledSlots, finishedPerSecond, queueTone, slotLabel } from "../../learning/lab-display";
 import { formatWait, GOAL_SECONDS, type QueueRun, type QueueSettings } from "../../learning/queue-model";
+import { CHART_LEFT_CLASS } from "./chart-axis";
 import { WaitChart } from "./WaitChart";
 
 export function QueueLab({
@@ -106,7 +107,7 @@ export function QueueLab({
 function ChartLegend({ guess, actual, showGoal, overGoal }: { guess: boolean; actual: boolean; showGoal: boolean; overGoal: boolean }) {
   if (!guess && !actual && !showGoal) return null;
   return (
-    <div className="ml-[52px] flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
+    <div className={`${CHART_LEFT_CLASS} flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground`}>
       {guess && (
         <span className="flex items-center gap-2">
           <span aria-hidden="true" className="w-[18px] border-t-[3px] border-dashed border-proposal" />

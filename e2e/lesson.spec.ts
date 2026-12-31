@@ -403,6 +403,37 @@ test("Fix with 12 workers shows 400/s finished and hides retries until jobs come
   await expect(finished).toHaveText("60/s");
 });
 
+async function expectLongestWaitLabelFits(page: Page) {
+  const chart = page.getByTestId("lesson-chart");
+  const panel = chart.locator("xpath=ancestor::div[contains(@class,'rounded-lg')][1]");
+  const label = page.getByTestId("chart-axis-label").filter({ hasText: "2 min 20 s" });
+  await expect(label).toBeVisible();
+  const panelBox = await panel.boundingBox();
+  const labelBox = await label.boundingBox();
+  const chartBox = await chart.boundingBox();
+  const legend = page.getByText("2 second goal");
+  if (!panelBox || !labelBox || !chartBox) throw new Error("chart layout");
+  expect(labelBox.x).toBeGreaterThanOrEqual(panelBox.x);
+  expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(chartBox.x + 1);
+  await expect(legend).toBeVisible();
+  const legendRow = legend.locator("xpath=ancestor::div[1]");
+  const legendBox = await legendRow.boundingBox();
+  if (!legendBox) throw new Error("legend");
+  expect(Math.abs(legendBox.x - chartBox.x)).toBeLessThan(8);
+}
+
+test("Fix chart keeps the 2 min 20 s label inside the lab panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openLesson(page);
+  await page.getByRole("button", { name: "Keeps climbing" }).click();
+  await page.getByRole("button", { name: "Run it" }).click();
+  await expect(page.getByRole("button", { name: "Now fix it" })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Now fix it" }).click();
+  await expectLongestWaitLabelFits(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectLongestWaitLabelFits(page);
+});
+
 test("Fix chart labels sit on the values they name", async ({ page }) => {
   await openLesson(page);
   await expect(page.getByText("1 min", { exact: true }).first()).toBeVisible();

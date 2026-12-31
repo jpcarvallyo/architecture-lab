@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { GUESS_MAX_SECONDS, paintGuess, type GuessSample } from "../../learning/guess";
-import { chartAxisMarks, CHART_HEIGHT } from "./chart-axis";
+import { chartAxisMarks, CHART_HEIGHT, CHART_LEFT_CLASS } from "./chart-axis";
 
 const WIDTH = 600;
 const HEIGHT = CHART_HEIGHT;
@@ -68,7 +68,7 @@ export function WaitChart({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="relative ml-[52px] h-[300px] border-b border-l border-line-strong">
+      <div className={`relative ${CHART_LEFT_CLASS} h-[300px] border-b border-l border-line-strong`}>
         <div
           role="img"
           aria-label={description}
@@ -131,7 +131,7 @@ export function WaitChart({
           </span>
         ))}
       </div>
-      <div className="ml-[52px] flex justify-between font-mono text-xs text-muted-foreground">
+      <div className={`${CHART_LEFT_CLASS} flex justify-between font-mono text-xs text-muted-foreground`}>
         <span>now</span>
         <span>30 s</span>
         <span>1 min</span>
