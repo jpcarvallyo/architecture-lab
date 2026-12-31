@@ -162,6 +162,60 @@ test("workspace sections resize and collapse", async ({ page }) => {
   await expect(page.getByTestId("simulation-panel")).toBeVisible();
 });
 
+test("tutor and locked interview companions stay distinct across reload", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+
+  await page.getByTestId("mode-tutor").click();
+  await page.getByTestId("start-document-processing").click();
+  await page.getByTestId("add-worker").click();
+  await page.getByTestId("assistant-input").fill("Does this make sense here?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByTestId("assistant-panel")).toContainText("Which requirement");
+  await page.getByTestId("assistant-input").fill("I'm stuck, recommend what to add");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByTestId("assistant-panel")).toContainText("Recommendation:");
+
+  await page.getByRole("button", { name: "Dashboard" }).click();
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("mode-interview").click();
+  await page.getByTestId("start-document-processing").click();
+  await expect(page.getByTestId("session-mode")).toHaveText("interview locked");
+  await page.getByTestId("assistant-input").fill("add a queue");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByTestId("node-Message queue")).toBeVisible();
+  await page.getByTestId("assistant-input").fill("How would a staff engineer place the worker behind the client?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByTestId("assistant-panel")).toContainText("will not confirm a design");
+  await expect(page.getByTestId("assistant-panel")).not.toContainText("Recommendation:");
+
+  await page.reload();
+  await expect(page.getByTestId("session-mode")).toHaveText("interview locked");
+  await page.getByRole("button", { name: "Dashboard" }).click();
+  await expect(page.getByTestId("mode-tutor")).toBeDisabled();
+  await page.getByRole("button", { name: "Return to attempt" }).click();
+
+  await page.getByTestId("abandon-to-tutor").click();
+  await expect(page.getByTestId("session-mode")).toHaveText("tutor");
+  await expect(page.getByTestId("node-Message queue")).toBeVisible();
+
+  await page.getByText("Submit justification").click();
+  await page.getByTestId("submit-interview").click();
+  await expect(page.getByTestId("report-view")).toBeVisible();
+  await expect(page.getByTestId("report-view")).toContainText("Assisted practice");
+  await page.getByTestId("open-review").click();
+  await expect(page.getByTestId("session-mode")).toHaveText("review");
+  await page.getByTestId("assistant-input").fill("I'm stuck, recommend what to add");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByTestId("assistant-panel")).toContainText("Recommendation:");
+});
+
 test("campaign workflow failure is visible before protections are added", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {

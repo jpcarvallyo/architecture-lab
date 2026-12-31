@@ -3,9 +3,21 @@ import { applyCommand } from "../domain/commands";
 import { createNode, emptyArchitecture } from "../domain/architecture";
 import type { Architecture, ArchitectureCommand, InterviewMode } from "../domain/types";
 import { runOfflineAssistant } from "../ai/assistant";
+import { requestModelReply } from "../ai/companion-client";
+import { sanitizeInterviewReply } from "../ai/interview-guard";
+import {
+  buildCompanionContext,
+  interviewAssistanceReply,
+  interviewMustNotAdvise,
+  isSimulationRequest,
+  matchPublicTest,
+  requestsAssistance,
+  simulationEvidenceReply,
+} from "../ai/policy";
+import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
 import { evaluateScenarioTest, type TestOutcome } from "../grading/evaluate";
-import { latestAttemptForScenario, listAttempts, saveAttempt, type AttemptRecord } from "../persistence/db";
+import { listAttempts, saveAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { getScenario } from "../scenarios/catalog";
 import type { Scenario } from "../scenarios/types";
 import { createId } from "../domain/ids";
@@ -49,6 +61,12 @@ interface LabState {
   paletteOpen: boolean;
   collapsed: Record<string, boolean>;
   seed: number;
+  interviewLocked: boolean;
+  reviewUnlocked: boolean;
+  assistance: "independent" | "assisted";
+  forkedFromAttemptId: string | null;
+  modelOptIn: boolean;
+  tutorStep: number;
   setView: (view: LabView) => void;
   setTheme: (theme: "dark" | "light") => void;
   setMode: (mode: InterviewMode) => void;
@@ -57,6 +75,9 @@ interface LabState {
   refreshAttempts: () => Promise<void>;
   startScenario: (scenarioId: string, mode: InterviewMode) => Promise<void>;
   startSandbox: () => void;
+  restoreSession: () => Promise<void>;
+  abandonToTutor: () => Promise<void>;
+  setModelOptIn: (modelOptIn: boolean) => void;
   dispatch: (command: ArchitectureCommand, source?: "user" | "assistant") => string | null;
   undo: () => void;
   redo: () => void;
@@ -64,7 +85,7 @@ interface LabState {
   selectEdge: (id: string | null) => void;
   beginConnect: (id: string | null) => void;
   runTest: (testId: string) => void;
-  askAssistant: (message: string) => void;
+  askAssistant: (message: string) => Promise<void>;
   setJustificationField: (key: keyof Justification, value: string) => void;
   submit: () => Promise<void>;
   revealHint: () => void;
@@ -143,17 +164,36 @@ export const useLabStore = create<LabState>((set, get) => ({
   paletteOpen: false,
   collapsed: {},
   seed: 42,
+  interviewLocked: false,
+  reviewUnlocked: false,
+  assistance: "assisted",
+  forkedFromAttemptId: null,
+  modelOptIn: false,
+  tutorStep: 0,
   setView: (view) => set({ view }),
   setTheme: (theme) => set({ theme }),
-  setMode: (mode) => set({ mode }),
+  setMode: (mode) => {
+    if (modeSwitchRequiresAbandon(get().interviewLocked, get().reviewUnlocked)) return;
+    set({ mode });
+  },
+  setModelOptIn: (modelOptIn) => {
+    set({ modelOptIn });
+    void saveModelOptIn(modelOptIn);
+  },
   togglePanel: (panel) => set({ collapsed: { ...get().collapsed, [panel]: !get().collapsed[panel] } }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   refreshAttempts: async () => set({ attempts: await listAttempts() }),
   startScenario: async (scenarioId, mode) => {
     const scenario = getScenario(scenarioId);
     if (!scenario) return;
-    const existing = await latestAttemptForScenario(scenarioId);
-    if (existing && !existing.completedAt) {
+    const attempts = await listAttempts();
+    const lockedInterview = attempts
+      .filter((attempt) => attempt.scenarioId === scenarioId && formalInterviewLocked(attempt))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    const existing = lockedInterview ?? attempts
+      .filter((attempt) => attempt.scenarioId === scenarioId && attempt.mode === mode && !attempt.completedAt && !attempt.abandonedAt)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    if (existing) {
       set({
         view: "workspace",
         mode: existing.mode,
@@ -171,6 +211,11 @@ export const useLabStore = create<LabState>((set, get) => ({
         assistantMutations: existing.assistantMutations,
         selectedNodeId: null,
         hintLevel: 0,
+        interviewLocked: formalInterviewLocked(existing),
+        reviewUnlocked: Boolean(existing.report),
+        assistance: existing.assistance ?? (existing.mode === "interview" ? "independent" : "assisted"),
+        forkedFromAttemptId: existing.forkedFromAttemptId ?? null,
+        tutorStep: 0,
       });
       return;
     }
@@ -193,6 +238,11 @@ export const useLabStore = create<LabState>((set, get) => ({
       assistantMutations: 0,
       selectedNodeId: null,
       hintLevel: 0,
+      interviewLocked: mode === "interview",
+      reviewUnlocked: false,
+      assistance: mode === "interview" ? "independent" : "assisted",
+      forkedFromAttemptId: null,
+      tutorStep: 0,
     });
     await get().persist();
   },
@@ -210,7 +260,70 @@ export const useLabStore = create<LabState>((set, get) => ({
       attemptId: createId("attempt"),
       startedAt: new Date().toISOString(),
       justification: emptyJustification(),
+      interviewLocked: false,
+      reviewUnlocked: false,
+      assistance: "assisted",
+      forkedFromAttemptId: null,
+      tutorStep: 0,
     }),
+  restoreSession: async () => {
+    const attempts = await listAttempts();
+    const open = attempts
+      .filter((attempt) => formalInterviewLocked(attempt))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+      ?? attempts
+        .filter((attempt) => !attempt.completedAt && !attempt.abandonedAt)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    if (!open) return;
+    set({
+      view: open.report ? "report" : "workspace",
+      mode: open.mode,
+      scenarioId: open.scenarioId,
+      architecture: open.architecture,
+      conversation: open.conversation,
+      results: open.results,
+      justification: open.justification ?? emptyJustification(),
+      report: open.report,
+      attemptId: open.id,
+      startedAt: open.startedAt,
+      userMutations: open.userMutations,
+      assistantMutations: open.assistantMutations,
+      interviewLocked: formalInterviewLocked(open),
+      reviewUnlocked: Boolean(open.report),
+      past: [],
+      future: [],
+      tutorStep: 0,
+      assistance: open.assistance ?? (open.mode === "interview" ? "independent" : "assisted"),
+      forkedFromAttemptId: open.forkedFromAttemptId ?? null,
+    });
+  },
+  abandonToTutor: async () => {
+    const state = get();
+    if (!state.interviewLocked || !state.attemptId || !state.scenarioId) return;
+    await get().persist();
+    const abandoned = await listAttempts();
+    const current = abandoned.find((attempt) => attempt.id === state.attemptId);
+    if (current) {
+      await saveAttempt({ ...current, abandonedAt: new Date().toISOString(), interviewLocked: true });
+    }
+    set({
+      mode: "tutor",
+      interviewLocked: false,
+      reviewUnlocked: false,
+      assistance: "assisted",
+      forkedFromAttemptId: state.attemptId,
+      attemptId: createId("attempt"),
+      startedAt: new Date().toISOString(),
+      conversation: [],
+      past: [],
+      future: [],
+      report: null,
+      userMutations: 0,
+      assistantMutations: 0,
+      tutorStep: 0,
+    });
+    await get().persist();
+  },
   dispatch: (command, source = "user") => {
     const current = get().architecture;
     const result = applyCommand(current, command);
@@ -263,20 +376,70 @@ export const useLabStore = create<LabState>((set, get) => ({
     });
     void get().persist();
   },
-  askAssistant: (message) => {
-    const turn = runOfflineAssistant({
+  askAssistant: async (message) => {
+    const state = get();
+    const scenario = scenarioOf(state.scenarioId);
+    const interviewLocked = state.interviewLocked && !state.reviewUnlocked;
+    if (isSimulationRequest(message)) {
+      const test = matchPublicTest(scenario, message) ?? (scenario && /public|peak|normal|failure/i.test(message) ? scenario.publicTests[0] : null);
+      if (test) get().runTest(test.id);
+      const latest = get().results.find((result) => result.testId === test?.id) ?? null;
+      const reply = simulationEvidenceReply(
+        latest
+          ? {
+              name: latest.name,
+              passed: latest.passed,
+              throughput: latest.simulation.throughput,
+              p95Ms: latest.simulation.p95Ms,
+              errorRate: latest.simulation.errorRate,
+              failedChecks: latest.checks.filter((check) => !check.passed).map((check) => check.label),
+            }
+          : null,
+      );
+      set({ conversation: [...get().conversation, { role: "user", text: message }, { role: "assistant", text: reply }] });
+      void get().persist();
+      return;
+    }
+    const reviewResults = state.reviewUnlocked && state.report
+      ? [...state.results, ...state.report.hiddenResults.filter((result) => !state.results.some((item) => item.testId === result.testId))]
+      : state.results;
+    const offline = runOfflineAssistant({
       message,
-      architecture: get().architecture,
-      scenario: scenarioOf(get().scenarioId),
-      mode: get().mode,
+      architecture: state.architecture,
+      scenario,
+      mode: state.mode,
+      reviewUnlocked: state.reviewUnlocked,
+      tutorStep: state.tutorStep,
+      results: reviewResults,
     });
-    const changed = turn.architecture.revision !== get().architecture.revision;
+    const commandHandled = offline.mutations > 0 || /^(add|connect|remove|set|increase)\b/i.test(message.trim()) || /requirements|inspect architecture|list .*components/i.test(message);
+    const interviewAdvice = interviewLocked && (requestsAssistance(message) || interviewMustNotAdvise(message));
+    let reply = offline.reply;
+    if (!commandHandled && !interviewAdvice && state.modelOptIn) {
+      const modeled = await requestModelReply({
+        message,
+        history: state.conversation,
+        context: buildCompanionContext({
+          mode: state.mode,
+          reviewUnlocked: state.reviewUnlocked,
+          scenario,
+          architecture: state.architecture,
+          recentDecisions: state.conversation.filter((turn) => turn.role === "user").map((turn) => turn.text),
+          results: reviewResults,
+        }),
+      });
+      if (modeled) reply = modeled;
+    }
+    if (interviewLocked) reply = sanitizeInterviewReply(reply, interviewAssistanceReply(scenario));
+    const changed = offline.architecture.revision !== state.architecture.revision;
+    const tutorHelp = !interviewLocked && (requestsAssistance(message) || /hint|explain|why|stuck/i.test(message));
     set({
-      conversation: [...get().conversation, { role: "user", text: message }, { role: "assistant", text: turn.reply }],
-      architecture: turn.architecture,
-      past: changed ? [...get().past, get().architecture] : get().past,
-      assistantMutations: get().assistantMutations + turn.mutations,
-      future: changed ? [] : get().future,
+      conversation: [...state.conversation, { role: "user", text: message }, { role: "assistant", text: reply }],
+      architecture: offline.architecture,
+      past: changed ? [...state.past, state.architecture] : state.past,
+      assistantMutations: state.assistantMutations + offline.mutations,
+      future: changed ? [] : state.future,
+      tutorStep: tutorHelp ? state.tutorStep + 1 : state.tutorStep,
     });
     void get().persist();
   },
@@ -296,8 +459,16 @@ export const useLabStore = create<LabState>((set, get) => ({
       userMutations: get().userMutations,
       assistantMutations: get().assistantMutations,
       seed: get().seed,
+      assistance: get().assistance,
+      mode: get().mode,
     });
-    set({ report, results: publicResults, view: "report" });
+    set({
+      report,
+      results: [...publicResults, ...report.hiddenResults],
+      view: "report",
+      reviewUnlocked: true,
+      interviewLocked: false,
+    });
     await get().persist();
   },
   revealHint: () => set({ hintLevel: get().hintLevel + 1 }),
@@ -320,6 +491,10 @@ export const useLabStore = create<LabState>((set, get) => ({
       assistantMutations: state.assistantMutations,
       completedAt: state.report ? new Date().toISOString() : null,
       bestScore: state.report?.overall ?? null,
+      interviewLocked: state.interviewLocked,
+      abandonedAt: null,
+      forkedFromAttemptId: state.forkedFromAttemptId,
+      assistance: state.assistance,
     };
     await saveAttempt(record);
     set({ attempts: await listAttempts() });

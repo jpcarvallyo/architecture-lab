@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { modelCompanionAvailable } from "../ai/companion-client";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,8 +31,10 @@ export function Workspace() {
   const scenario = store.scenarioId ? getScenario(store.scenarioId) : null;
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState("");
+  const [modelConfigured, setModelConfigured] = useState(false);
   const [mobilePane, setMobilePane] = useState<MobilePane>("canvas");
   const [layout, setLayout] = useState<PaneLayout>(() => (typeof window === "undefined" ? DEFAULT_LAYOUT : loadLayout()));
+  const conversationEnd = useRef<HTMLDivElement>(null);
   const layoutRef = useRef(layout);
   const dragOrigin = useRef(layout);
   const bottomRow = useRef<HTMLDivElement>(null);
@@ -53,6 +56,14 @@ export function Workspace() {
     saveLayout(layout);
   }, [layout]);
 
+  useEffect(() => {
+    void modelCompanionAvailable().then(setModelConfigured);
+  }, []);
+
+  useEffect(() => {
+    conversationEnd.current?.scrollIntoView({ block: "end" });
+  }, [store.conversation.length]);
+
   const updateLayout = (patch: Partial<PaneLayout>) => {
     setLayout((current) => clampLayout({ ...current, ...patch }, { width: window.innerWidth, height: window.innerHeight }));
   };
@@ -66,7 +77,12 @@ export function Workspace() {
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-sm">
         <Button size="sm" variant="ghost" onClick={() => store.setView("dashboard")}>Dashboard</Button>
         <strong>{scenario?.title ?? "Sandbox"}</strong>
-        <span className="text-muted-foreground">{store.mode}</span>
+        <span className="text-muted-foreground" data-testid="session-mode">{store.interviewLocked ? "interview locked" : store.reviewUnlocked ? "review" : store.mode}</span>
+        {store.interviewLocked && (
+          <Button size="sm" variant="outline" data-testid="abandon-to-tutor" onClick={() => void store.abandonToTutor()}>
+            Abandon and open tutor
+          </Button>
+        )}
         <span className="text-muted-foreground">rev {store.architecture.revision}</span>
         <Button size="sm" variant="outline" onClick={() => store.undo()}>Undo</Button>
         <Button size="sm" variant="outline" onClick={() => store.redo()}>Redo</Button>
@@ -146,13 +162,15 @@ export function Workspace() {
                     ))}
                   </ul>
                   <p className="mt-3 text-xs text-muted-foreground">{scenario.budget}</p>
-                  {store.mode === "guided" && (
+                  {(store.mode === "guided" || store.mode === "tutor" || store.reviewUnlocked) && (
                     <div className="mt-3">
                       <Button size="sm" variant="outline" onClick={() => store.revealHint()}>Hint</Button>
                       {scenario.hints.slice(0, store.hintLevel).map((hint) => <p key={hint} className="mt-2 text-sm">{hint}</p>)}
                     </div>
                   )}
-                  {store.mode === "interview" && <p className="mt-3 text-xs text-amber-500">Interview mode shows requirements and evidence. It does not suggest the design.</p>}
+                  {store.interviewLocked && <p className="mt-3 text-xs text-amber-500">Formal interview is locked. The companion can clarify requirements and report evidence. It will not suggest the design.</p>}
+                  {store.mode === "tutor" && !store.reviewUnlocked && <p className="mt-3 text-xs text-muted-foreground">Tutor mode can discuss this placement, starting with a question and giving a recommendation when you ask or stay stuck.</p>}
+                  {store.reviewUnlocked && <p className="mt-3 text-xs text-muted-foreground">Review is unlocked. Hidden results, alternatives, and tutor explanations are available.</p>}
                   {store.mode === "drill" && <p className="mt-3 text-xs text-amber-500">This starting architecture has hidden weaknesses. Use test evidence to find them.</p>}
                 </>
               ) : (
@@ -212,18 +230,34 @@ export function Workspace() {
                 className="flex h-full min-h-0 flex-col p-3"
                 style={{ width: collapsed.simulation ? "100%" : undefined }}
               >
-                <p className="text-xs text-muted-foreground">Offline mode. No API key required. The assistant can only issue validated architecture commands.</p>
+                <p className="text-xs text-muted-foreground">
+                  {store.interviewLocked
+                    ? "Interviewer. Clarifies the prompt, asks questions, and runs only the changes and simulations you request."
+                    : "Tutor. It can inspect this architecture and explain the current placement."}
+                  {" "}Offline commands stay available. The model cannot change the architecture or the simulation results.
+                </p>
+                <label className="mt-2 flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    data-testid="model-opt-in"
+                    checked={store.modelOptIn}
+                    disabled={!modelConfigured}
+                    onChange={(event) => store.setModelOptIn(event.target.checked)}
+                  />
+                  {modelConfigured ? "Use the configured model for companion replies" : "Model companion is not configured. Offline replies stay in use."}
+                </label>
                 <div className="mt-2 min-h-0 flex-1 space-y-2 overflow-auto text-sm">
                   {store.conversation.map((turn, index) => (
                     <p key={`${turn.role}-${index}`}><span className="text-muted-foreground">{turn.role}: </span>{turn.text}</p>
                   ))}
+                  <div ref={conversationEnd} />
                 </div>
                 <form
                   className="mt-2 flex gap-2"
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (!message.trim()) return;
-                    store.askAssistant(message);
+                    void store.askAssistant(message);
                     setMessage("");
                   }}
                 >

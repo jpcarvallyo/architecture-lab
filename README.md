@@ -13,7 +13,9 @@ npm run dev
 
 The dev server listens on `http://127.0.0.1:4317`.
 
-No cloud account, database server, or LLM API key is required. The implementation assistant works offline and can only issue validated architecture commands. Simulation results come only from the deterministic engine.
+No cloud account, database server, or LLM API key is required. The offline companion can inspect the current architecture and issue validated commands. Tutor mode can explain placement and recommend a change when you ask. Formal interview mode locks the attempt, withholds design advice, and keeps that lock after a refresh. Abandoning the attempt forks the architecture into an ungraded tutor session. Simulation results come only from the deterministic engine.
+
+An optional model companion can be enabled from the workspace after the local server has `OPENAI_API_KEY`. The key stays on the server. Model use also requires the workspace opt-in. The model receives the scenario, graph, recent decisions, and public simulation evidence. It never writes architecture state or invents authoritative metrics. Hidden tests and reference solutions stay out of an interview companion request.
 
 ## Scripts
 
@@ -24,7 +26,7 @@ No cloud account, database server, or LLM API key is required. The implementatio
 
 ## What is included
 
-- Scenario dashboard with guided, interview, sandbox, and failure-drill modes
+- Scenario dashboard with guided, tutor, interview, sandbox, and failure-drill modes
 - Typed component catalog and React Flow canvas. Drag a right handle onto a left handle, or use Connect. Components that cannot talk to each other are rejected.
 - Deterministic simulation for capacity, queues, caches, databases, agent constraints, and browser render work
 - Three complete scenarios: campaign generation, multi-agent monitoring, and document processing

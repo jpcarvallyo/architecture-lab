@@ -10,6 +10,8 @@ export function Dashboard() {
   const startSandbox = useLabStore((state) => state.startSandbox);
   const mode = useLabStore((state) => state.mode);
   const setMode = useLabStore((state) => state.setMode);
+  const interviewLocked = useLabStore((state) => state.interviewLocked);
+  const setView = useLabStore((state) => state.setView);
   const [track, setTrack] = useState<Track | "all">("all");
   const [difficulty, setDifficulty] = useState<Difficulty | "all">("all");
 
@@ -29,8 +31,8 @@ export function Dashboard() {
         <Button data-testid="open-sandbox" onClick={() => startSandbox()}>Open sandbox</Button>
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
-        {(["guided", "interview", "sandbox", "drill"] as InterviewMode[]).map((item) => (
-          <Button key={item} size="sm" variant={mode === item ? "default" : "outline"} onClick={() => setMode(item)}>{item}</Button>
+        {(["guided", "tutor", "interview", "sandbox", "drill"] as InterviewMode[]).map((item) => (
+          <Button key={item} size="sm" variant={mode === item ? "default" : "outline"} data-testid={`mode-${item}`} disabled={interviewLocked} onClick={() => setMode(item)}>{item}</Button>
         ))}
         <select className="rounded border border-border bg-background px-2 text-sm" value={track} onChange={(event) => setTrack(event.target.value as Track | "all")}>
           <option value="all">All tracks</option>
@@ -46,6 +48,12 @@ export function Dashboard() {
           <option value="staff">Staff</option>
         </select>
       </div>
+      {interviewLocked && (
+        <p className="mt-3 text-sm text-amber-500">
+          A formal interview is locked. Return to the workspace to continue it, or abandon it before switching to tutor mode.
+          <Button className="ml-2" size="sm" variant="outline" onClick={() => setView("workspace")}>Return to attempt</Button>
+        </p>
+      )}
       <div className="mt-4 grid gap-3 md:grid-cols-3">
         {rows.map((scenario) => {
           const history = attempts.filter((attempt) => attempt.scenarioId === scenario.id);

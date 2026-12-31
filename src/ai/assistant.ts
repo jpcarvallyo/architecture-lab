@@ -3,6 +3,15 @@ import { applyCommand } from "../domain/commands";
 import { CATALOG, isComponentType } from "../domain/catalog";
 import type { Architecture, ArchitectureCommand, ComponentType } from "../domain/types";
 import type { Scenario } from "../scenarios/types";
+import {
+  explicitHelpRequest,
+  interviewAssistanceReply,
+  interviewMustNotAdvise,
+  requestsAssistance,
+  requestsSimulationEvidence,
+  simulationEvidenceReply,
+} from "./policy";
+import type { TestOutcome } from "../grading/evaluate";
 
 export const assistantToolSchema = z.discriminatedUnion("name", [
   z.object({ name: z.literal("inspect_architecture"), args: z.object({}).strict() }),
@@ -39,6 +48,7 @@ function findByLabel(architecture: Architecture, text: string) {
 
 function matchType(text: string): ComponentType | null {
   const lower = text.toLowerCase();
+  if (/\bqueue\b/.test(lower) && !lower.includes("dead")) return "message-queue";
   const hit = CATALOG.find((entry) => lower.includes(entry.label.toLowerCase()) || lower.includes(entry.type));
   return hit?.type ?? null;
 }
@@ -48,7 +58,10 @@ export function runOfflineAssistant(input: {
   message: string;
   architecture: Architecture;
   scenario: Scenario | null;
-  mode: "guided" | "interview" | "sandbox" | "drill";
+  mode: "guided" | "tutor" | "interview" | "sandbox" | "drill";
+  reviewUnlocked?: boolean;
+  tutorStep?: number;
+  results?: TestOutcome[];
 }): AssistantTurn {
   const message = input.message.trim();
   const assumptions: string[] = [];
@@ -141,28 +154,34 @@ export function runOfflineAssistant(input: {
     return { reply: `Connected ${named[0]!.label} to ${named[1]!.label}.`, architecture: result.architecture, mutations: 1, assumptions };
   }
 
-  if (input.mode === "interview" && /design|solve|best architecture|what should i/i.test(message)) {
+  const interviewLocked = input.mode === "interview" && !input.reviewUnlocked;
+  if (requestsSimulationEvidence(message)) {
+    const latest = [...(input.results ?? [])].reverse().find((result) => result.visibility !== "hidden" || input.reviewUnlocked) ?? null;
     return {
-      reply: "Interview mode follows your decisions. Tell me the change you want, or ask what a requirement constrains. I will not propose the full design.",
+      reply: simulationEvidenceReply(
+        latest
+          ? {
+              name: latest.name,
+              passed: latest.passed,
+              throughput: latest.simulation.throughput,
+              p95Ms: latest.simulation.p95Ms,
+              errorRate: latest.simulation.errorRate,
+              failedChecks: latest.checks.filter((check) => !check.passed).map((check) => check.label),
+            }
+          : null,
+      ),
       architecture,
       mutations,
       assumptions,
     };
   }
+  if (interviewLocked && (requestsAssistance(message) || interviewMustNotAdvise(message))) {
+    return { reply: interviewAssistanceReply(input.scenario), architecture, mutations, assumptions };
+  }
 
-  if (input.mode === "guided" && /hint|explain|why/i.test(message)) {
-    const note = input.scenario?.teachingNotes[0];
-    if (!note) return { reply: "No teaching note is attached to this workspace.", architecture, mutations, assumptions };
+  if (!interviewLocked && (requestsAssistance(message) || /hint|explain|why|stuck/i.test(message))) {
     return {
-      reply: [
-        `Constraint: ${note.constraint}`,
-        `Why it fails: ${note.failure}`,
-        `Pattern: ${note.pattern}`,
-        `New problems: ${note.newProblems}`,
-        `When not to use it: ${note.inappropriateWhen}`,
-        `Contrast: ${note.contrast}`,
-        `Your turn: ${note.practice}`,
-      ].join("\n"),
+      reply: tutorReply(input.scenario, architecture, message, input.tutorStep ?? 0),
       architecture,
       mutations,
       assumptions,
@@ -175,6 +194,38 @@ export function runOfflineAssistant(input: {
     mutations,
     assumptions,
   };
+}
+
+function tutorReply(
+  scenario: Scenario | null,
+  architecture: Architecture,
+  message: string,
+  tutorStep: number,
+): string {
+  const note = scenario?.teachingNotes[0];
+  const placed = architecture.nodes.map((node) => node.label).join(", ") || "no components yet";
+  const requirement = scenario?.requirements[0]?.text ?? "the requirement you are designing for";
+  const step = explicitHelpRequest(message) || /\bstuck\b/i.test(message) ? 4 : Math.min(tutorStep, 4);
+  if (step <= 0) {
+    return `You asked about this design: ${placed}. Which requirement should this placement satisfy: ${requirement}`;
+  }
+  if (step === 1) {
+    return note
+      ? `Constraint: ${note.constraint}`
+      : `Constraint: ${requirement}`;
+  }
+  if (step === 2) {
+    return note ? `Pattern: ${note.pattern}` : "Name the pattern you think this placement is using, then we can compare it with the requirement.";
+  }
+  if (step === 3) {
+    return note
+      ? `Trade-off: ${note.newProblems} Contrast: ${note.contrast}`
+      : "A stronger component can hide a bottleneck somewhere else. What gets worse if this placement stays?";
+  }
+  const recommendation = note
+    ? `${note.practice} A concrete direction: ${note.pattern}`
+    : "Add the component that owns the missing responsibility, then connect it only where the request actually flows.";
+  return `Recommendation: ${recommendation}`;
 }
 
 export interface ProviderAdapter {

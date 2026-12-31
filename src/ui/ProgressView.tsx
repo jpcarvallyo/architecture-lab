@@ -13,7 +13,11 @@ export function ProgressView() {
       {scored.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No scored attempts yet.</p> : (
         <ul className="mt-3 space-y-2 text-sm">
           {scored.map((attempt) => (
-            <li key={attempt.id}>{attempt.scenarioId}: {attempt.bestScore} · {attempt.updatedAt}</li>
+            <li key={attempt.id}>
+              {attempt.scenarioId}: {attempt.bestScore} · {attempt.mode} · {attempt.assistance === "independent" ? "independent assessment" : "assisted practice"}
+              {attempt.forkedFromAttemptId ? " · forked from a formal attempt" : ""}
+              {attempt.abandonedAt ? " · abandoned" : ""}
+            </li>
           ))}
         </ul>
       )}

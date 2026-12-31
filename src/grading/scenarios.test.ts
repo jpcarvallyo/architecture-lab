@@ -93,7 +93,10 @@ describe("scenario evaluation", () => {
       userMutations: 4,
       assistantMutations: 0,
       seed: 3,
+      assistance: "independent",
+      mode: "interview",
     });
+    expect(report.assistanceNote).toMatch(/independent assessment/);
     expect(report.hiddenResults.length).toBe(scenario.hiddenTests.length);
     expect(report.overall).toBeGreaterThanOrEqual(0);
     expect(report.disclaimer).toMatch(/not a hiring prediction/);

@@ -4,6 +4,7 @@ import { useLabStore } from "../store/lab-store";
 export function ReportView() {
   const report = useLabStore((state) => state.report);
   const setView = useLabStore((state) => state.setView);
+  const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
   if (!report) {
     return (
       <main className="p-6">
@@ -15,6 +16,7 @@ export function ReportView() {
   return (
     <main className="mx-auto max-w-4xl space-y-4 px-4 py-6" data-testid="report-view">
       <Button variant="ghost" onClick={() => setView("dashboard")}>Dashboard</Button>
+      {reviewUnlocked && <Button variant="outline" data-testid="open-review" onClick={() => setView("workspace")}>Review this design</Button>}
       <h1 className="text-2xl font-semibold">Assessment</h1>
       <p className="text-4xl font-semibold" data-testid="overall-score">{report.overall} · {report.letter}</p>
       <p className="text-sm text-muted-foreground">{report.disclaimer}</p>

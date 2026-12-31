@@ -50,6 +50,8 @@ export function gradeAttempt(input: {
   userMutations: number;
   assistantMutations: number;
   seed: number;
+  assistance?: "independent" | "assisted";
+  mode?: string;
 }): GradeReport {
   const hiddenResults = input.scenario.hiddenTests.map((test) =>
     evaluateScenarioTest(input.scenario, input.architecture, test, input.seed),
@@ -106,9 +108,11 @@ export function gradeAttempt(input: {
     seniorExplanation: input.scenario.referenceOutline.join(" "),
     followUp: input.scenario.hints,
     assistanceNote:
-      input.assistantMutations > input.userMutations
-        ? "Most architecture changes came from the assistant. Design-decision credit is reduced because the candidate did not direct those changes."
-        : "Design-decision credit reflects changes the candidate made directly or explicitly requested.",
+      input.assistance === "independent" && input.mode === "interview"
+        ? "This score is an independent assessment. The formal interview companion did not supply design recommendations."
+        : input.assistantMutations > input.userMutations
+          ? "Assisted practice. Most architecture changes came from the assistant. Design-decision credit is reduced because the candidate did not direct those changes."
+          : "Assisted practice. Design-decision credit reflects changes the candidate made directly or explicitly requested.",
     disclaimer:
       "Scores combine deterministic simulation checks with a completeness review of the written justification. They are practice feedback, not a hiring prediction.",
   };

@@ -8,7 +8,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { loadTheme, saveTheme } from "./persistence/db";
+import { loadModelOptIn, loadTheme, saveTheme } from "./persistence/db";
 import { useLabStore } from "./store/lab-store";
 import { ConceptsView, ProgressView } from "./ui/ProgressView";
 import { Dashboard } from "./ui/Dashboard";
@@ -25,11 +25,15 @@ export default function App() {
   const undo = useLabStore((state) => state.undo);
   const redo = useLabStore((state) => state.redo);
   const refreshAttempts = useLabStore((state) => state.refreshAttempts);
+  const restoreSession = useLabStore((state) => state.restoreSession);
+  const setModelOptIn = useLabStore((state) => state.setModelOptIn);
 
   useEffect(() => {
     void loadTheme().then((saved) => setTheme(saved));
+    void loadModelOptIn().then((saved) => setModelOptIn(saved));
     void refreshAttempts();
-  }, [refreshAttempts, setTheme]);
+    void restoreSession();
+  }, [refreshAttempts, restoreSession, setModelOptIn, setTheme]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");

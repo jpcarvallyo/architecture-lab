@@ -20,6 +20,10 @@ export interface AttemptRecord {
   assistantMutations: number;
   completedAt: string | null;
   bestScore: number | null;
+  interviewLocked?: boolean;
+  abandonedAt?: string | null;
+  forkedFromAttemptId?: string | null;
+  assistance?: "independent" | "assisted";
 }
 
 interface LabDb extends DBSchema {
@@ -30,7 +34,7 @@ interface LabDb extends DBSchema {
   };
   prefs: {
     key: string;
-    value: { key: string; theme: "dark" | "light" };
+    value: { key: string; theme?: "dark" | "light"; modelOptIn?: boolean };
   };
 }
 
@@ -76,6 +80,17 @@ export async function loadTheme(): Promise<"dark" | "light"> {
   const database = await db();
   const row = await database.get("prefs", "theme");
   return row?.theme ?? "dark";
+}
+
+export async function saveModelOptIn(modelOptIn: boolean): Promise<void> {
+  const database = await db();
+  await database.put("prefs", { key: "model-opt-in", modelOptIn });
+}
+
+export async function loadModelOptIn(): Promise<boolean> {
+  const database = await db();
+  const row = await database.get("prefs", "model-opt-in");
+  return Boolean(row?.modelOptIn);
 }
 
 export function exportAttemptMarkdown(attempt: AttemptRecord): string {

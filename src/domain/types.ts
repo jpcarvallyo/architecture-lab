@@ -4,7 +4,7 @@ export type Track = (typeof TRACKS)[number];
 export const DIFFICULTIES = ["foundational", "intermediate", "senior", "staff"] as const;
 export type Difficulty = (typeof DIFFICULTIES)[number];
 
-export const INTERVIEW_MODES = ["guided", "interview", "sandbox", "drill"] as const;
+export const INTERVIEW_MODES = ["guided", "tutor", "interview", "sandbox", "drill"] as const;
 export type InterviewMode = (typeof INTERVIEW_MODES)[number];
 
 export const COMPONENT_TYPES = [
