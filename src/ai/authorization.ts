@@ -96,36 +96,30 @@ function unsupportedInstruction(message: string): boolean {
     || (/\band\b/i.test(withoutBetween) && !/^connect\b.+\bto\b/i.test(text));
 }
 
-function namedComponentTypes(phrase: string): ComponentType[] {
-  const lower = phrase.toLowerCase();
-  const found = new Set<ComponentType>();
-  if (/\bqueue\b/.test(lower) && !lower.includes("dead")) found.add("message-queue");
-  for (const entry of CATALOG) {
-    if (lower.includes(entry.label.toLowerCase()) || lower.includes(entry.type)) found.add(entry.type);
-  }
-  return [...found];
+function exactComponentType(phrase: string): ComponentType | null {
+  const lower = phrase.trim().toLowerCase();
+  if (lower === "queue") return "message-queue";
+  const hit = CATALOG.find((entry) => entry.label.toLowerCase() === lower || entry.type === lower);
+  return hit?.type ?? null;
 }
 
-function namedNodes(architecture: Architecture, phrase: string): ArchitectureNode[] {
+function exactNodes(architecture: Architecture, phrase: string): ArchitectureNode[] {
   const lower = phrase.trim().toLowerCase();
   if (!lower) return [];
-  const byLabel = architecture.nodes.filter((node) => lower === node.label.toLowerCase() || lower.includes(node.label.toLowerCase()));
+  const byLabel = architecture.nodes.filter((node) => node.label.toLowerCase() === lower);
   if (byLabel.length > 0) return byLabel;
-  return architecture.nodes.filter((node) => lower === node.type || lower.includes(node.type));
+  return architecture.nodes.filter((node) => node.type === lower);
 }
 
-function resolveNamedNode(architecture: Architecture, phrase: string): ArchitectureNode | "ambiguous" | null {
-  const matches = namedNodes(architecture, phrase);
+function resolveExactNode(architecture: Architecture, phrase: string): ArchitectureNode | "ambiguous" | null {
+  const matches = exactNodes(architecture, phrase);
   if (matches.length === 1) return matches[0]!;
   if (matches.length > 1) return "ambiguous";
   return null;
 }
 
-function matchType(text: string): ComponentType | null {
-  const lower = text.toLowerCase();
-  if (/\bqueue\b/.test(lower) && !lower.includes("dead")) return "message-queue";
-  const hit = CATALOG.find((entry) => lower.includes(entry.label.toLowerCase()) || lower.includes(entry.type));
-  return hit?.type ?? null;
+function clarifyMutation(): CandidatePlan {
+  return { kind: "clarify", reply: "Say one complete change with an exact component, target, and setting. I will not infer the rest." };
 }
 
 function looksLikeMutation(message: string): boolean {
@@ -135,32 +129,27 @@ function looksLikeMutation(message: string): boolean {
 
 export function planCandidateMutation(message: string, architecture: Architecture, mode: InterviewMode): CandidatePlan {
   const text = commandText(message);
-  const mutationLike = looksLikeMutation(text) || /^add /i.test(text) || /\b(replica|connect|remove|delete)\b/i.test(text);
+  const mutationLike = looksLikeMutation(text) || /^add\b/i.test(text) || /\b(replica|connect|remove|delete)\b/i.test(text);
   if (!mutationLike) return { kind: "none" };
   if (uncertainIntent(text)) {
     return { kind: "clarify", reply: "That request is a question or a negation. Say the exact change if you want me to apply it." };
   }
-  if (unsupportedInstruction(text)) {
-    return { kind: "clarify", reply: "That instruction is alternative, conditional, or compound. Say one exact change if you want me to apply it." };
-  }
 
-  const addMatch = text.match(/^add (?:a |an )?(.+?)(?: between| in front| before| after|$)/i);
-  if (/^add /i.test(text) && addMatch) {
-    const namedTypes = namedComponentTypes(addMatch[1] ?? text);
-    const type = namedTypes.length === 1 ? namedTypes[0]! : matchType(addMatch[1] ?? text);
-    if (namedTypes.length !== 1 || !type || !isComponentType(type)) {
-      return { kind: "clarify", reply: "Name the component type explicitly. I will not choose a component for you." };
-    }
+  const betweenAdd = text.match(/^add(?:\s+(?:a|an))?\s+(.+?)\s+between\s+(.+?)\s+and\s+(.+)$/i);
+  const plainAdd = text.match(/^add(?:\s+(?:a|an))?\s+(.+)$/i);
+  if (/^add\b/i.test(text)) {
+    const componentPhrase = betweenAdd?.[1] ?? plainAdd?.[1] ?? "";
+    const type = exactComponentType(componentPhrase);
+    if (!type || !isComponentType(type)) return clarifyMutation();
     const calls: MutationToolCall[] = [{ name: "add_component", args: { componentType: type } }];
-    const between = text.match(/between (.+?) and (.+)/i);
-    if (between) {
-      const left = resolveNamedNode(architecture, between[1] ?? "");
-      const right = resolveNamedNode(architecture, between[2] ?? "");
-      if (!left || left === "ambiguous" || !right || right === "ambiguous") {
-        return { kind: "clarify", reply: "Name both existing components if this new component should sit between them." };
-      }
+    if (betweenAdd) {
+      const left = resolveExactNode(architecture, betweenAdd[2] ?? "");
+      const right = resolveExactNode(architecture, betweenAdd[3] ?? "");
+      if (!left || left === "ambiguous" || !right || right === "ambiguous") return clarifyMutation();
       calls.push({ name: "connect_components", args: { sourceId: left.id, targetId: "$created", kind: "async" } });
       calls.push({ name: "connect_components", args: { sourceId: "$created", targetId: right.id, kind: "async" } });
+    } else if (!plainAdd) {
+      return clarifyMutation();
     }
     return {
       kind: "mutate",
@@ -170,19 +159,12 @@ export function planCandidateMutation(message: string, architecture: Architectur
     };
   }
 
-  const replicaCounts = [...text.matchAll(/(\d+)\s*(?:workers|replicas|worker count)/gi)];
-  const replicaMatch = replicaCounts.length === 1
-    ? replicaCounts[0]
-    : text.match(/from \d+ to (\d+)/i);
-  if (/replica|worker count|increase|set/i.test(text) && replicaMatch) {
-    if (replicaCounts.length > 1) {
-      return { kind: "clarify", reply: "Name one replica count. I will not choose between alternatives." };
-    }
-    const count = Number(replicaMatch[1]);
-    const target = resolveNamedNode(architecture, text);
-    if (!target || target === "ambiguous") {
-      return { kind: "clarify", reply: "Name the existing component whose replica count should change." };
-    }
+  const replica = text.match(/^set\s+([1-9]\d*)\s+replicas\s+on\s+(.+)$/i);
+  if (/^set\b/i.test(text) || /\breplicas\b/i.test(text)) {
+    if (!replica) return clarifyMutation();
+    const count = Number(replica[1]);
+    const target = resolveExactNode(architecture, replica[2] ?? "");
+    if (!target || target === "ambiguous") return clarifyMutation();
     const call: MutationToolCall = { name: "update_component", args: { nodeId: target.id, replicas: count } };
     return {
       kind: "mutate",
@@ -194,17 +176,15 @@ export function planCandidateMutation(message: string, architecture: Architectur
 
   if (/^connect\b/i.test(text)) {
     const directed = text.match(/^connect\s+(.+?)\s+to\s+(.+)$/i);
-    if (!directed) {
-      return { kind: "clarify", reply: "Name the connection as source to target. I will not infer direction from the canvas." };
-    }
-    const source = resolveNamedNode(architecture, directed[1] ?? "");
-    const target = resolveNamedNode(architecture, directed[2] ?? "");
+    if (!directed) return clarifyMutation();
+    const source = resolveExactNode(architecture, directed[1] ?? "");
+    const target = resolveExactNode(architecture, directed[2] ?? "");
     if (!source || source === "ambiguous" || !target || target === "ambiguous" || source.id === target.id) {
-      return { kind: "clarify", reply: "Name both components to connect. I will not guess the topology." };
+      return clarifyMutation();
     }
     const call: MutationToolCall = {
       name: "connect_components",
-      args: { sourceId: source.id, targetId: target.id, kind: /async|queue/i.test(text) ? "async" : "sync" },
+      args: { sourceId: source.id, targetId: target.id, kind: /\basync\b/i.test(text) ? "async" : "sync" },
     };
     return {
       kind: "mutate",
@@ -214,9 +194,10 @@ export function planCandidateMutation(message: string, architecture: Architectur
     };
   }
 
-  if (/^(remove|delete)\b/i.test(text)) {
-    const target = resolveNamedNode(architecture, text.replace(/^(remove|delete)\s+/i, ""));
-    if (!target || target === "ambiguous") return { kind: "clarify", reply: "Name the existing component to remove." };
+  const removal = text.match(/^(?:remove|delete)\s+(.+)$/i);
+  if (removal) {
+    const target = resolveExactNode(architecture, removal[1] ?? "");
+    if (!target || target === "ambiguous") return clarifyMutation();
     const call: MutationToolCall = { name: "remove_component", args: { nodeId: target.id } };
     return {
       kind: "mutate",
@@ -226,9 +207,7 @@ export function planCandidateMutation(message: string, architecture: Architectur
     };
   }
 
-  if (mode === "interview" || looksLikeMutation(text)) {
-    return { kind: "clarify", reply: "Tell me the exact component, connection, or setting to change. I will not infer a design change." };
-  }
+  if (mode === "interview" || looksLikeMutation(text)) return clarifyMutation();
   return { kind: "none" };
 }
 
