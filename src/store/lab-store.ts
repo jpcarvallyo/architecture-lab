@@ -109,6 +109,18 @@ function scenarioOf(id: string | null): Scenario | null {
   return id ? getScenario(id) ?? null : null;
 }
 
+function sessionMatches(
+  state: Pick<LabState, "attemptId" | "mode" | "interviewLocked" | "reviewUnlocked">,
+  origin: Pick<LabState, "attemptId" | "mode" | "interviewLocked" | "reviewUnlocked">,
+): boolean {
+  return state.attemptId === origin.attemptId
+    && state.mode === origin.mode
+    && state.interviewLocked === origin.interviewLocked
+    && state.reviewUnlocked === origin.reviewUnlocked;
+}
+
+let persistQueue: Promise<void> = Promise.resolve();
+
 function drillArchitecture(scenarioId: string): Architecture {
   const architecture = emptyArchitecture();
   const place = (type: Parameters<typeof createNode>[0], x: number, y: number) => {
@@ -400,11 +412,18 @@ export const useLabStore = create<LabState>((set, get) => ({
   },
   askAssistant: async (message) => {
     const state = get();
+    const origin = {
+      attemptId: state.attemptId,
+      mode: state.mode,
+      interviewLocked: state.interviewLocked,
+      reviewUnlocked: state.reviewUnlocked,
+    };
     const scenario = scenarioOf(state.scenarioId);
     const interviewLocked = state.interviewLocked && !state.reviewUnlocked;
     if (isSimulationRequest(message)) {
       const test = matchPublicTest(scenario, message) ?? (scenario && /public|peak|normal|failure/i.test(message) ? scenario.publicTests[0] : null);
       if (test) get().runTest(test.id);
+      if (!sessionMatches(get(), origin)) return;
       const latest = get().results.find((result) => result.testId === test?.id) ?? null;
       const reply = simulationEvidenceReply(
         latest
@@ -437,6 +456,22 @@ export const useLabStore = create<LabState>((set, get) => ({
     const commandHandled = offline.mutations > 0 || /^(add|connect|remove|set|increase)\b/i.test(message.trim()) || /requirements|inspect architecture|list .*components/i.test(message);
     const interviewAdvice = interviewLocked && (requestsAssistance(message) || interviewMustNotAdvise(message));
     let reply = offline.reply;
+    const changed = offline.architecture.revision !== state.architecture.revision;
+    if (changed) {
+      const current = get();
+      if (sessionMatches(current, origin) && current.architecture.revision === state.architecture.revision) {
+        set({
+          architecture: offline.architecture,
+          activity: nextActivity(current.activity, state.architecture, offline.architecture, "assistant", "mutation"),
+          past: [...current.past, state.architecture],
+          assistantMutations: current.assistantMutations + offline.mutations,
+          future: [],
+        });
+        void get().persist();
+      } else if (sessionMatches(current, origin)) {
+        reply = "The architecture changed before that edit could be applied. I left the current graph in place.";
+      }
+    }
     if (!commandHandled && !interviewAdvice && state.modelOptIn) {
       const modeled = await requestModelReply({
         message,
@@ -450,19 +485,17 @@ export const useLabStore = create<LabState>((set, get) => ({
           results: reviewResults,
         }),
       });
+      if (!sessionMatches(get(), origin)) return;
       if (modeled) reply = modeled;
     }
-    if (interviewLocked) reply = sanitizeInterviewReply(reply, interviewAssistanceReply(scenario));
-    const changed = offline.architecture.revision !== state.architecture.revision;
-    const tutorHelp = !interviewLocked && (requestsAssistance(message) || /hint|explain|why|stuck/i.test(message));
+    if (!sessionMatches(get(), origin)) return;
+    const latest = get();
+    const stillLocked = latest.interviewLocked && !latest.reviewUnlocked;
+    if (stillLocked) reply = sanitizeInterviewReply(reply, interviewAssistanceReply(scenarioOf(latest.scenarioId)));
+    const tutorHelp = !stillLocked && (requestsAssistance(message) || /hint|explain|why|stuck/i.test(message));
     set({
-      conversation: [...state.conversation, { role: "user", text: message }, { role: "assistant", text: reply }],
-      architecture: offline.architecture,
-      activity: changed ? nextActivity(state.activity, state.architecture, offline.architecture, "assistant", "mutation") : state.activity,
-      past: changed ? [...state.past, state.architecture] : state.past,
-      assistantMutations: state.assistantMutations + offline.mutations,
-      future: changed ? [] : state.future,
-      tutorStep: tutorHelp ? state.tutorStep + 1 : state.tutorStep,
+      conversation: [...latest.conversation, { role: "user", text: message }, { role: "assistant", text: reply }],
+      tutorStep: tutorHelp ? latest.tutorStep + 1 : latest.tutorStep,
     });
     void get().persist();
   },
@@ -496,31 +529,35 @@ export const useLabStore = create<LabState>((set, get) => ({
   },
   revealHint: () => set({ hintLevel: get().hintLevel + 1 }),
   persist: async () => {
-    const state = get();
-    if (!state.attemptId || !state.scenarioId || !state.startedAt) return;
-    const record: AttemptRecord = {
-      id: state.attemptId,
-      scenarioId: state.scenarioId,
-      mode: state.mode,
-      startedAt: state.startedAt,
-      updatedAt: new Date().toISOString(),
-      architecture: state.architecture,
-      revisions: [...state.past, state.architecture],
-      conversation: state.conversation,
-      activity: state.activity,
-      results: state.results,
-      justification: state.justification,
-      report: state.report,
-      userMutations: state.userMutations,
-      assistantMutations: state.assistantMutations,
-      completedAt: state.report ? new Date().toISOString() : null,
-      bestScore: state.report?.overall ?? null,
-      interviewLocked: state.interviewLocked,
-      abandonedAt: null,
-      forkedFromAttemptId: state.forkedFromAttemptId,
-      assistance: state.assistance,
-    };
-    await saveAttempt(record);
-    set({ attempts: await listAttempts() });
+    const run = persistQueue.then(async () => {
+      const state = get();
+      if (!state.attemptId || !state.scenarioId || !state.startedAt) return;
+      const record: AttemptRecord = {
+        id: state.attemptId,
+        scenarioId: state.scenarioId,
+        mode: state.mode,
+        startedAt: state.startedAt,
+        updatedAt: new Date().toISOString(),
+        architecture: state.architecture,
+        revisions: [...state.past, state.architecture],
+        conversation: state.conversation,
+        activity: state.activity,
+        results: state.results,
+        justification: state.justification,
+        report: state.report,
+        userMutations: state.userMutations,
+        assistantMutations: state.assistantMutations,
+        completedAt: state.report ? new Date().toISOString() : null,
+        bestScore: state.report?.overall ?? null,
+        interviewLocked: state.interviewLocked,
+        abandonedAt: null,
+        forkedFromAttemptId: state.forkedFromAttemptId,
+        assistance: state.assistance,
+      };
+      await saveAttempt(record);
+      set({ attempts: await listAttempts() });
+    });
+    persistQueue = run.catch(() => undefined);
+    await run;
   },
 }));

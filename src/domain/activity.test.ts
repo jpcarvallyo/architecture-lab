@@ -93,6 +93,27 @@ describe("architecture mutation activity", () => {
     expect(entry?.revision).toBe(linked.architecture.revision);
   });
 
+  it("keeps activity identities unique across repeated undo and redo", () => {
+    const ids: string[] = [];
+    let architecture = emptyArchitecture();
+    const record = (before: typeof architecture, after: typeof architecture, kind: "mutation" | "undo" | "redo") => {
+      const entry = activityFromCommit({ before, after, source: "candidate", kind });
+      if (!entry) throw new Error("missing activity");
+      ids.push(entry.id);
+      architecture = after;
+    };
+    const added = applyCommand(architecture, { type: "add_component", componentType: "worker" });
+    if (!added.ok) throw new Error("add failed");
+    record(architecture, added.architecture, "mutation");
+    const afterAdd = added.architecture;
+    record(afterAdd, emptyArchitecture(), "undo");
+    record(emptyArchitecture(), afterAdd, "redo");
+    record(afterAdd, emptyArchitecture(), "undo");
+    record(emptyArchitecture(), afterAdd, "redo");
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(5);
+  });
+
   it("records an undo from the committed graphs", () => {
     const before = emptyArchitecture();
     const added = applyCommand(before, { type: "add_component", componentType: "redis-cache" });

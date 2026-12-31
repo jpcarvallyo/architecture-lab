@@ -123,7 +123,7 @@ export function activityFromCommit(input: {
 
   const summary = input.kind === "undo" ? "Undo" : input.kind === "redo" ? "Redo" : "What changed";
   return {
-    id: `${input.kind}-${input.after.revision}-${input.before.revision}-${lines.length}`,
+    id: `activity_${crypto.randomUUID()}`,
     revision: input.after.revision,
     source: input.source,
     kind: input.kind,
