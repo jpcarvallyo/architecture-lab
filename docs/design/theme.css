@@ -1,0 +1,90 @@
+/* Architecture Lab theme. Save as src/theme.css and add @import "./theme.css"; to src/index.css
+   after the Geist import, then delete the old :root and .dark blocks there. Needs: npm i @fontsource-variable/geist-mono
+   Color rule: a healthy design uses none of --load, --fail or --proposal. */
+@import "@fontsource-variable/geist-mono";
+
+@theme inline {
+  --font-mono: "Geist Mono Variable", ui-monospace, Menlo, monospace;
+  --color-panel: var(--panel);
+  --color-line-strong: var(--line-strong);
+  --color-ink-3: var(--ink-3);
+  --color-load: var(--load);
+  --color-fail: var(--fail);
+  --color-proposal: var(--proposal);
+  --color-gauge: var(--gauge);
+}
+
+:root {
+  --radius: 0.375rem;
+  --background: #eff1f2;            /* canvas and page ground */
+  --panel: #fafbfb;                 /* side panels, evidence dock, top bar */
+  --card: #ffffff;                  /* canvas nodes */
+  --popover: #fafbfb;
+  --foreground: #15181b;
+  --card-foreground: #15181b;
+  --popover-foreground: #15181b;
+  --muted: #e6e9eb;
+  --muted-foreground: #454d55;      /* supporting text */
+  --ink-3: #5f6871;                 /* quietest text that still passes 4.5:1 */
+  --primary: #15181b;
+  --primary-foreground: #ffffff;
+  --secondary: #e6e9eb;
+  --secondary-foreground: #15181b;
+  --accent: #e6e9eb;
+  --accent-foreground: #15181b;
+  --border: #d9dde0;                /* hairlines */
+  --line-strong: #a7afb7;           /* node outline, section rule. Decorative, never the only cue */
+  --input: #7f8891;                 /* field and outline-button borders, 3:1 */
+  --ring: #1c57c9;
+  --destructive: #b8291b;
+  --load: #a14f00;                  /* over capacity, work waiting, evidence out of date */
+  --fail: #b8291b;                  /* failed check, component down */
+  --proposal: #1c57c9;              /* change not applied yet */
+  --gauge: #7b848d;                 /* load bar within capacity */
+  --chart-1: #15181b;
+  --chart-2: #5f6871;
+  --chart-3: #a14f00;
+  --chart-4: #b8291b;
+  --chart-5: #1c57c9;
+  --sidebar: var(--panel);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+.dark {
+  --background: #101214;
+  --panel: #16191c;
+  --card: #1e2226;
+  --popover: #16191c;
+  --foreground: #eceef0;
+  --card-foreground: #eceef0;
+  --popover-foreground: #eceef0;
+  --muted: #1e2226;
+  --muted-foreground: #b0b7be;
+  --ink-3: #8d959d;
+  --primary: #eceef0;
+  --primary-foreground: #101214;
+  --secondary: #1e2226;
+  --secondary-foreground: #eceef0;
+  --accent: #1e2226;
+  --accent-foreground: #eceef0;
+  --border: #2b3035;
+  --line-strong: #4a525a;
+  --input: #6f7882;
+  --ring: #8fb4ff;
+  --destructive: #ff8674;
+  --load: #f2a24e;
+  --fail: #ff8674;
+  --proposal: #8fb4ff;
+  --gauge: #7d868f;
+  --chart-1: #eceef0;
+  --chart-2: #8d959d;
+  --chart-3: #f2a24e;
+  --chart-4: #ff8674;
+  --chart-5: #8fb4ff;
+}

@@ -1,15 +1,24 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Moon, MoreHorizontal, Redo2, Sun, Undo2 } from "lucide-react";
 import { modelCompanionAvailable } from "../ai/companion-client";
-import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Line, LineChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { catalogEntry } from "../domain/catalog";
 import type { ComponentConfig } from "../domain/types";
 import { suggestedPrompts } from "../domain/activity";
 import { getScenario } from "../scenarios/catalog";
 import { useLabStore } from "../store/lab-store";
 import { CanvasPanel } from "./CanvasPanel";
+import { LogoMark } from "./Logo";
 import { clampLayout, DEFAULT_LAYOUT, loadLayout, saveLayout, type PaneLayout } from "./pane-layout";
 import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
@@ -26,6 +35,37 @@ const JUSTIFICATION_FIELDS = [
 ] as const;
 
 type MobilePane = "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
+
+function sessionModeText(interviewLocked: boolean, reviewUnlocked: boolean, mode: string) {
+  if (interviewLocked) return "interview locked";
+  if (reviewUnlocked) return "review";
+  return mode;
+}
+
+function modeTail(modeText: string, modelReplies: boolean) {
+  const availability = modelReplies ? "model replies" : "offline";
+  return modeText.includes(" ") ? `, ${availability}` : ` mode, ${availability}`;
+}
+
+function SessionMode({ text, className = "" }: { text: string; className?: string }) {
+  return (
+    <span data-testid="session-mode" className={`capitalize ${className}`}>
+      {text}
+    </span>
+  );
+}
+
+function useDesktopLayout() {
+  const [desktop, setDesktop] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)");
+    const update = () => setDesktop(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return desktop;
+}
 
 export function Workspace() {
   const store = useLabStore();
@@ -52,6 +92,12 @@ export function Workspace() {
 
   const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
   const collapsed = store.collapsed;
+  const desktop = useDesktopLayout();
+  const modeText = sessionModeText(store.interviewLocked, store.reviewUnlocked, store.mode);
+  const modelReplies = store.modelOptIn && modelConfigured;
+  const companionTail = modeTail(modeText, modelReplies);
+  const modeInCompanion = desktop && !collapsed.assistant;
+  const modeOnRail = desktop && Boolean(collapsed.assistant);
 
   useEffect(() => {
     saveLayout(layout);
@@ -74,22 +120,60 @@ export function Workspace() {
   };
 
   return (
-    <div className="flex h-[calc(100dvh-49px)] min-h-0 flex-col bg-background text-foreground">
-      <div className="flex flex-col gap-1 border-b border-border/80 px-3 py-2 sm:flex-row sm:items-center sm:gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Button size="sm" variant="ghost" onClick={() => store.setView("dashboard")}>Dashboard</Button>
-          <strong className="min-w-0 truncate text-sm font-medium" title={scenario?.title ?? "Sandbox"}>{scenario?.title ?? "Sandbox"}</strong>
-          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="session-mode">{store.interviewLocked ? "interview locked" : store.reviewUnlocked ? "review" : store.mode}</span>
-        </div>
+    <div className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex h-12 shrink-0 items-center gap-1 overflow-hidden border-b border-border/80 px-1.5 sm:gap-2 sm:px-2">
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger
+              type="button"
+              aria-label="Dashboard"
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-muted"
+              onClick={() => store.setView("dashboard")}
+            >
+              <LogoMark className="size-6.5" />
+            </TooltipTrigger>
+            <TooltipContent>Dashboard</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <strong className="min-w-0 flex-1 truncate text-sm font-semibold" title={scenario?.title ?? "Sandbox"}>{scenario?.title ?? "Sandbox"}</strong>
+        {!desktop && <SessionMode text={modeText} className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground" />}
         {store.interviewLocked && (
-          <Button size="sm" variant="outline" data-testid="abandon-to-tutor" onClick={() => void store.abandonToTutor()}>
-            Abandon and open tutor
+          <Button size="sm" variant="outline" className="shrink-0" data-testid="abandon-to-tutor" aria-label="Abandon and open tutor" onClick={() => void store.abandonToTutor()}>
+            <span className="sm:hidden">Abandon</span>
+            <span className="hidden sm:inline">Abandon and open tutor</span>
           </Button>
         )}
-        <div className="flex items-center gap-1 sm:ml-auto">
-          <span className="mr-1 hidden text-[11px] text-muted-foreground sm:inline">rev {store.architecture.revision}</span>
-          <Button size="sm" variant="ghost" onClick={() => store.undo()}>Undo</Button>
-          <Button size="sm" variant="ghost" onClick={() => store.redo()}>Redo</Button>
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <Button size="sm" variant="ghost" aria-label="Undo" onClick={() => store.undo()}>
+            <Undo2 className="size-4 sm:hidden" aria-hidden />
+            <span className="hidden sm:inline">Undo</span>
+          </Button>
+          <Button size="sm" variant="ghost" aria-label="Redo" onClick={() => store.redo()}>
+            <Redo2 className="size-4 sm:hidden" aria-hidden />
+            <span className="hidden sm:inline">Redo</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="theme-toggle"
+            aria-label={store.theme === "dark" ? "Light" : "Dark"}
+            onClick={() => store.setTheme(store.theme === "dark" ? "light" : "dark")}
+          >
+            {store.theme === "dark" ? <Sun className="size-4 sm:hidden" aria-hidden /> : <Moon className="size-4 sm:hidden" aria-hidden />}
+            <span className="hidden sm:inline">{store.theme === "dark" ? "Light" : "Dark"}</span>
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label="More"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <MoreHorizontal className="size-4" aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => store.setView("progress")}>Progress</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => store.setView("concepts")}>Concepts</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
       <div className="flex gap-1 overflow-x-auto border-b border-border/80 px-2 py-1 lg:hidden">
@@ -182,6 +266,11 @@ export function Workspace() {
             className={`min-h-0 ${mobilePane === "assistant" || mobilePane === "simulation" ? "flex" : "hidden lg:flex"}`}
             style={{ height: layout.bottom }}
           >
+            {modeOnRail && (
+              <div className="hidden shrink-0 items-center border-r border-border/70 px-1 lg:flex">
+                <SessionMode text={modeText} className="text-[10px] tracking-wide text-muted-foreground [writing-mode:vertical-rl]" />
+              </div>
+            )}
             <SectionFrame
               title="Assistant"
               testId="assistant-panel"
@@ -197,8 +286,9 @@ export function Workspace() {
                 style={{ width: collapsed.simulation ? "100%" : undefined }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs text-muted-foreground">
-                    {store.interviewLocked ? "Interviewer" : "Tutor"}
+                  <p className="min-w-0 truncate text-xs text-muted-foreground">
+                    {modeInCompanion ? <SessionMode text={modeText} /> : <span className="capitalize">{modeText}</span>}
+                    <span>{companionTail}</span>
                   </p>
                   <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <input
@@ -292,7 +382,10 @@ export function Workspace() {
               </div>
               {active && (
                 <div className="mt-3 space-y-3 text-sm">
-                  <p className={`text-sm font-medium ${active.passed ? "text-emerald-500" : "text-red-400"}`} data-testid="test-outcome">{active.passed ? "Passed" : "Failed"}: {active.name}</p>
+                  <p className="flex min-w-0 items-baseline gap-2">
+                    <span className={`min-w-0 truncate text-sm font-medium ${active.passed ? "text-emerald-500" : "text-red-400"}`} data-testid="test-outcome">{active.passed ? "Passed" : "Failed"}: {active.name}</span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">rev {active.simulation.architectureRevision}</span>
+                  </p>
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <p className="rounded-lg bg-muted/70 px-2 py-1.5">Throughput {active.simulation.throughput}/s</p>
                     <p className="rounded-lg bg-muted/70 px-2 py-1.5">p95 {active.simulation.p95Ms} ms</p>
@@ -324,7 +417,7 @@ export function Workspace() {
                       <LineChart data={active.simulation.timeline}>
                         <XAxis dataKey="t" hide />
                         <YAxis hide />
-                        <Tooltip />
+                        <ChartTooltip />
                         <Line type="monotone" dataKey="queueDepth" stroke="#38bdf8" dot={false} />
                         <Line type="monotone" dataKey="p95Ms" stroke="#f59e0b" dot={false} />
                       </LineChart>

@@ -12,6 +12,7 @@ import { loadModelOptIn, loadTheme, saveTheme } from "./persistence/db";
 import { useLabStore } from "./store/lab-store";
 import { ConceptsView, ProgressView } from "./ui/ProgressView";
 import { Dashboard } from "./ui/Dashboard";
+import { Logo } from "./ui/Logo";
 import { ReportView } from "./ui/ReportView";
 import { Workspace } from "./ui/Workspace";
 
@@ -61,17 +62,21 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="flex h-12 items-center justify-between gap-3 border-b border-border/80 px-4">
-        <button type="button" className="shrink-0 text-sm font-medium tracking-tight" onClick={() => setView("dashboard")}>Architecture Lab</button>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button size="sm" variant="ghost" onClick={() => setView("progress")}>Progress</Button>
-          <Button size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => setView("concepts")}>Concepts</Button>
-          <Button size="sm" variant="ghost" data-testid="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-            {theme === "dark" ? "Light" : "Dark"}
-          </Button>
-          <Button size="sm" variant="ghost" className="sm:hidden" onClick={() => setPaletteOpen(true)}>Menu</Button>
-        </div>
-      </header>
+      {view !== "workspace" && (
+        <header className="flex h-12 items-center justify-between gap-3 border-b border-border/80 px-4">
+          <button type="button" className="shrink-0 text-sm font-medium tracking-tight" onClick={() => setView("dashboard")}>
+            <Logo />
+          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button size="sm" variant="ghost" onClick={() => setView("progress")}>Progress</Button>
+            <Button size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => setView("concepts")}>Concepts</Button>
+            <Button size="sm" variant="ghost" data-testid="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+              {theme === "dark" ? "Light" : "Dark"}
+            </Button>
+            <Button size="sm" variant="ghost" className="sm:hidden" onClick={() => setPaletteOpen(true)}>Menu</Button>
+          </div>
+        </header>
+      )}
       {view === "dashboard" && <Dashboard />}
       {view === "workspace" && <Workspace />}
       {view === "report" && <ReportView />}
