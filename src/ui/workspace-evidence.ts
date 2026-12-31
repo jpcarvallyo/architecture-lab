@@ -1,9 +1,9 @@
-import { catalogEntry } from "../domain/catalog";
-import type { Architecture, ComponentType } from "../domain/types";
-import type { CheckOutcome, TestOutcome } from "../grading/evaluate";
+import type { Architecture } from "../domain/types";
+import { evaluateScenarioTest, type CheckOutcome, type TestOutcome } from "../grading/evaluate";
 import type { Scenario, ScenarioTest } from "../scenarios/types";
+import { formatCheckBrief, formatCheckSummary } from "./check-format";
 
-export type EvidenceFreshness = "current" | "stale" | "unverified";
+export type EvidenceFreshness = "current" | "stale";
 export type ProgressStep = "Understand" | "Build" | "Test" | "Explain";
 export type VerdictTone = "neutral" | "fail" | "met";
 
@@ -57,14 +57,35 @@ export function evidenceIdentity(architecture: Architecture, testId: string, see
 }
 
 export function evidenceFreshness(storedKey: string | undefined, currentKey: string): EvidenceFreshness {
-  if (!storedKey) return "unverified";
+  if (!storedKey) return "stale";
   return storedKey === currentKey ? "current" : "stale";
 }
 
 export function worstFreshness(values: EvidenceFreshness[]): EvidenceFreshness {
-  if (values.includes("unverified")) return "unverified";
   if (values.includes("stale")) return "stale";
   return "current";
+}
+
+function comparableResult(outcome: TestOutcome): string {
+  return stable({
+    testId: outcome.testId,
+    name: outcome.name,
+    visibility: outcome.visibility,
+    passed: outcome.passed,
+    checks: outcome.checks,
+    simulation: { ...outcome.simulation, architectureRevision: 0, id: "" },
+  });
+}
+
+export function freshnessFromSavedResult(
+  saved: TestOutcome,
+  scenario: Scenario,
+  architecture: Architecture,
+): EvidenceFreshness {
+  const test = [...scenario.publicTests, ...scenario.hiddenTests].find((item) => item.id === saved.testId);
+  if (!test) return "stale";
+  const replay = evaluateScenarioTest(scenario, architecture, test, saved.simulation.seed);
+  return comparableResult(replay) === comparableResult(saved) ? "current" : "stale";
 }
 
 function testsFor(scenario: Scenario, outcome: TestOutcome): ScenarioTest[] {
@@ -76,23 +97,6 @@ function architectureCheck(scenario: Scenario, outcome: TestOutcome, check: Chec
   return test?.architectureChecks.find((item) => item.label === check.label) ?? null;
 }
 
-function missingArchitectureText(scenario: Scenario, outcome: TestOutcome, check: CheckOutcome): string {
-  const spec = architectureCheck(scenario, outcome, check);
-  const reported = `${check.label}: expected ${check.expected}, actual ${check.actual}`;
-  if (spec?.allOfTypes) return reported;
-  const types = spec?.anyOfTypes ?? [];
-  if (types.includes("react-app") && check.actual === "constraint missing") {
-    return `Nothing in this design is a React application. ${reported}.`;
-  }
-  if (types.length === 0) return `${reported}.`;
-  const labels = types.map((type) => catalogEntry(type as ComponentType).label);
-  return `Nothing in this design is a ${labels.join(" or ")}. ${reported}.`;
-}
-
-function checkLimit(check: CheckOutcome): string {
-  return `${check.label}: expected ${check.expected}, actual ${check.actual}`;
-}
-
 export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDiagnosis = false): OutcomeDescription {
   const heading = outcome.passed ? `${outcome.name} holds` : `${outcome.name} fails`;
   if (hideDiagnosis) {
@@ -102,7 +106,7 @@ export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDi
     }
     return {
       heading,
-      body: failed.map((check) => `${check.label}: expected ${check.expected}, actual ${check.actual}`).join(". "),
+      body: failed.map((check) => formatCheckSummary(check)).join(". "),
     };
   }
   if (outcome.passed) {
@@ -118,13 +122,13 @@ export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDi
     const recovery = outcome.simulation.recoverySec === Number.POSITIVE_INFINITY ? " Recovery never completed." : "";
     return {
       heading,
-      body: `${missingArchitectureText(scenario, outcome, failedArchitecture)}${recovery}`,
+      body: `${formatCheckBrief(failedArchitecture)}${recovery}`,
     };
   }
 
   const observed = outcome.simulation.nodes.filter((node) => node.health === "saturated" || node.health === "unavailable");
   const failed = outcome.checks.find((check) => !check.passed);
-  const limit = failed ? checkLimit(failed) : "A public check failed.";
+  const limit = failed ? formatCheckSummary(failed) : "A public check failed.";
   const origin = failed?.originLabel ? ` Engine origin: ${failed.originLabel}.` : "";
   if (observed.length > 0) {
     const named = observed.map((node) => `${node.label} is ${node.health === "saturated" ? "over capacity" : "down"}`).join(". ");
@@ -165,7 +169,8 @@ export function requirementVerdict(input: {
   let tone: VerdictTone;
   let testId: string | null = covering[0]?.id ?? null;
   if (failing[0]) {
-    text = `Not met. ${failing[0].check.label} ${failing[0].check.actual}`;
+    const brief = formatCheckBrief(failing[0].check);
+    text = brief.endsWith(".") ? `Not met. ${brief}` : `Not met. ${brief}`;
     tone = "fail";
     testId = failing[0].result.testId;
   } else if (ran.length < covering.length) {
@@ -174,24 +179,19 @@ export function requirementVerdict(input: {
     testId = covering.find((test) => !ran.some((item) => item.id === test.id))?.id ?? testId;
   } else {
     const names = [...new Set(ran.map((test) => test.name))];
-    const current = ran.every((test) => (input.freshnessByTest[test.id] ?? "unverified") === "current");
+    const current = ran.every((test) => (input.freshnessByTest[test.id] ?? "stale") === "current");
     text = `Met in ${names.join(", ")}`;
     tone = current ? "met" : "neutral";
     testId = ran[0]?.id ?? testId;
   }
 
-  const ranResults = ran.flatMap((test) => relevant.filter((result) => result.testId === test.id));
-  const revisions = new Set(ranResults.map((result) => result.simulation.architectureRevision));
-  const mixedRevisions = revisions.size > 1;
   const notes = ran.flatMap((test) => {
     const result = relevant.find((item) => item.testId === test.id);
-    const freshness = input.freshnessByTest[test.id] ?? "unverified";
-    if (!result) return [];
-    if (freshness === "current" && !mixedRevisions) return [];
-    if (freshness === "unverified") return [`${result.name} at rev ${result.simulation.architectureRevision} unverified`];
-    return [`${result.name} at rev ${result.simulation.architectureRevision}`];
+    const freshness = input.freshnessByTest[test.id] ?? "stale";
+    if (!result || freshness === "current") return [];
+    return [`at rev ${result.simulation.architectureRevision}`];
   });
-  if (notes.length > 0 && ran.length > 0 && text !== "Not tested yet") text = `${text}. ${notes.join(". ")}`;
+  if (notes.length > 0 && ran.length > 0 && text !== "Not tested yet") text = `${text} ${notes[0]}`;
   return { text, tone, testId };
 }
 
@@ -236,9 +236,25 @@ export function freshnessFor(
   architecture: Architecture,
   seed: number,
   scenarioId = "",
+  saved?: TestOutcome,
+  scenario?: Scenario | null,
 ): EvidenceFreshness {
   if (!testId) return "current";
-  return evidenceFreshness(keys[testId], evidenceIdentity(architecture, testId, seed, scenarioId));
+  if (keys[testId]) return evidenceFreshness(keys[testId], evidenceIdentity(architecture, testId, seed, scenarioId));
+  if (saved && scenario) return freshnessFromSavedResult(saved, scenario, architecture);
+  return saved ? "stale" : "current";
+}
+
+export function publicTestsReady(input: {
+  publicTests: ScenarioTest[];
+  results: TestOutcome[];
+  freshnessByTest: Record<string, EvidenceFreshness>;
+}): boolean {
+  if (input.publicTests.length === 0) return false;
+  return input.publicTests.every((test) => {
+    const result = input.results.find((item) => item.testId === test.id && item.visibility === "public");
+    return Boolean(result?.passed) && input.freshnessByTest[test.id] === "current";
+  });
 }
 
 export function selectedOutcome(results: TestOutcome[], activeResultId: string | null): TestOutcome | undefined {

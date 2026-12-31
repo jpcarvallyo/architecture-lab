@@ -30,6 +30,15 @@ export function stateWords(health: NodeHealth): string {
   return "down";
 }
 
+export function visibleStateWords(health: NodeHealth): string | null {
+  if (health === "idle" || health === "healthy") return null;
+  return stateWords(health);
+}
+
+export function nodeNameFontPx(zoom: number, preferred: number): number {
+  return Math.max(preferred, 11 / Math.max(zoom, 0.2));
+}
+
 export function formatWaiting(queueDepth: number): string {
   return `${Math.round(queueDepth).toLocaleString("en-US")} waiting`;
 }

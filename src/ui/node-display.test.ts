@@ -10,6 +10,7 @@ import {
   queueSlots,
   replicaLabel,
   replicaStackCount,
+  visibleStateWords,
   zoomBand,
 } from "./node-display";
 
@@ -94,6 +95,9 @@ describe("node display", () => {
     expect(gaugeFill(0.91)).toBeCloseTo(0.455);
     expect(gaugeFill(3)).toBe(1);
     expect(nodeAccessibleName("Document worker", "saturated", "500/s")).toBe("Document worker, over capacity, 500/s");
+    expect(visibleStateWords("healthy")).toBeNull();
+    expect(visibleStateWords("idle")).toBeNull();
+    expect(visibleStateWords("saturated")).toBe("over capacity");
   });
 
   it("keeps the boundary name when a custom edge label is also present", () => {

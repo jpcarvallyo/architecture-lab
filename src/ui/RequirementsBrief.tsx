@@ -17,7 +17,15 @@ export function RequirementsBrief({
 
   const freshnessByTest = Object.fromEntries(scenario.publicTests.map((test) => [
     test.id,
-    freshnessFor(test.id, store.evidenceKeys, store.architecture, store.seed, scenario.id),
+    freshnessFor(
+      test.id,
+      store.evidenceKeys,
+      store.architecture,
+      store.seed,
+      scenario.id,
+      store.results.find((result) => result.testId === test.id),
+      scenario,
+    ),
   ]));
   const verdicts = scenario.requirements.map((requirement) => requirementVerdict({
     requirementId: requirement.id,

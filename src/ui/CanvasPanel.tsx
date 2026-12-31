@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
-  Controls,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -21,11 +20,12 @@ import { LabEdge, type LabFlowEdge } from "./LabEdge";
 import { LabNode, type LabFlowNode, type LabNodeData } from "./LabNode";
 import { nodeAccessibleName, nodeMetric } from "./node-display";
 import { interviewDiagnosisHidden, interviewSafeMetric, visibleOutcome } from "./phase3-presentation";
-import { evidenceFreshness, evidenceIdentity, selectedOutcome } from "./workspace-evidence";
+import { freshnessFor, selectedOutcome } from "./workspace-evidence";
+import { getScenario } from "../scenarios/catalog";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
 const edgeTypes: EdgeTypes = { lab: LabEdge };
-const FIT_VIEW = { padding: 0.16, maxZoom: 1, minZoom: 0.2 } as const;
+const FIT_VIEW = { padding: 0.08, maxZoom: 1, minZoom: 0.2 } as const;
 
 function pairError(sourceId: string | null | undefined, targetId: string | null | undefined): string | null {
   if (!sourceId || !targetId) return "Drop the connection on another component";
@@ -67,7 +67,7 @@ function CanvasInner() {
   const selectEdge = useLabStore((state) => state.selectEdge);
   const beginConnect = useLabStore((state) => state.beginConnect);
   const dispatch = useLabStore((state) => state.dispatch);
-  const { fitView } = useReactFlow();
+  const { fitView, zoomIn, zoomOut } = useReactFlow();
   const [notice, setNotice] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const desktop = useDesktop();
@@ -104,7 +104,8 @@ function CanvasInner() {
 
   const active = visibleOutcome(selectedOutcome(results, activeResultId), reportPresent);
   const diagnosisHidden = interviewDiagnosisHidden(interviewLocked, reviewUnlocked);
-  const stale = Boolean(active && evidenceFreshness(evidenceKeys[active.testId], evidenceIdentity(architecture, active.testId, seed, scenarioId ?? "")) !== "current");
+  const scenario = scenarioId ? getScenario(scenarioId) ?? null : null;
+  const stale = Boolean(active && freshnessFor(active.testId, evidenceKeys, architecture, seed, scenarioId ?? "", active, scenario) !== "current");
   const latest = activity.at(-1);
   const selected = architecture.nodes.find((node) => node.id === selectedNodeId) ?? null;
   const selectedEdge = architecture.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
@@ -224,7 +225,6 @@ function CanvasInner() {
           }}
         >
           <Background gap={22} size={1} color="color-mix(in oklch, var(--foreground) 12%, transparent)" />
-          <Controls />
         </ReactFlow>
       </div>
       {desktop && (selected || selectedEdge) && (
@@ -242,6 +242,12 @@ function CanvasInner() {
             onClick={() => beginConnect(connectFromId ? null : selectedNodeId)}
           >
             {connectFromId ? "Connecting…" : "Connect"}
+          </Button>
+          <Button size="sm" variant="ghost" aria-label="Zoom out" onClick={() => zoomOut()}>
+            −
+          </Button>
+          <Button size="sm" variant="ghost" aria-label="Zoom in" onClick={() => zoomIn()}>
+            +
           </Button>
           <Button size="sm" variant="ghost" data-testid="fit-canvas" onClick={() => fit(200)}>
             Fit

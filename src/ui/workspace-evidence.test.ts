@@ -19,11 +19,14 @@ import {
   describeOutcome,
   evidenceFreshness,
   evidenceIdentity,
+  freshnessFromSavedResult,
   mergePublicRun,
   progressStep,
+  publicTestsReady,
   requirementVerdict,
   selectedOutcome,
 } from "./workspace-evidence";
+import { cleanArchitectureLayout } from "../domain/layout";
 
 function fixture(name: string): Architecture {
   const architecture = FIXTURES[name];
@@ -72,12 +75,15 @@ describe("evidence identity", () => {
     expect(evidenceIdentity(architecture, "dp-normal", 42)).not.toBe(base);
   });
 
-  it("treats a missing session key as unverified, even when the revision matches", () => {
+  it("treats a matching replay as current after a missing session key, ignoring revision", () => {
     const architecture = fixture("document-processing-2-workers");
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const saved = publicOutcome("document-processing", architecture, "dp-peak").outcome;
     const key = evidenceIdentity(architecture, "dp-peak", 42);
-    expect(evidenceFreshness(undefined, key)).toBe("unverified");
     expect(evidenceFreshness(key, key)).toBe("current");
-    expect(evidenceFreshness(key, evidenceIdentity({ ...architecture, revision: architecture.revision }, "dp-normal", 42))).toBe("stale");
+    expect(freshnessFromSavedResult({ ...saved, simulation: { ...saved.simulation, architectureRevision: 99 } }, scenario, architecture)).toBe("current");
+    expect(freshnessFromSavedResult(saved, scenario, fixture("document-processing-4-workers"))).toBe("stale");
   });
 
   it("changes when two selector stores swap order, and the engine outcome changes with that order", () => {
@@ -138,7 +144,7 @@ describe("requirement verdicts", () => {
       freshnessByTest: { "dp-peak": "current" },
     });
     expect(failed.text.startsWith("Not met.")).toBe(true);
-    expect(failed.text).toContain(peak.checks.find((check) => !check.passed)?.label ?? "");
+    expect(failed.text).not.toMatch(/p95Ms|constraint missing|one of:/);
     expect(failed.tone).toBe("fail");
 
     const passing = publicOutcome("document-processing", fixture("document-processing-4-workers"), "dp-peak").outcome;
@@ -160,8 +166,8 @@ describe("requirement verdicts", () => {
       requirementId: "dp-peak",
       publicTests: scenario.publicTests,
       results: [peak],
-      freshnessByTest: { "dp-peak": "unverified" },
-    }).text).toContain("unverified");
+      freshnessByTest: { "dp-peak": "current" },
+    }).text).not.toContain("at rev");
   });
 
   it("does not count a stale pass as currently met and names each covering revision", () => {
@@ -205,8 +211,8 @@ describe("requirement verdicts", () => {
       freshnessByTest: Object.fromEntries(covering.map((test, index) => [test.id, index === 0 ? "current" : "stale"])),
     });
     expect(mixed.tone).not.toBe("met");
-    expect(mixed.text).toContain("rev 4");
-    expect(mixed.text).toContain("rev 9");
+    expect(mixed.text).toContain("at rev 9");
+    expect(mixed.text).not.toContain("unverified");
   });
 });
 
@@ -222,7 +228,7 @@ describe("progress step", () => {
     expect(progressStep({ nodeCount: 3, publicTests: scenario.publicTests, results: [failing], freshness: "stale" })).toBe("Test");
     const passing = scenario.publicTests.map((test) => publicOutcome("document-processing", fixture("document-processing-4-workers"), test.id).outcome);
     expect(progressStep({ nodeCount: 3, publicTests: scenario.publicTests, results: passing, freshness: "current" })).toBe("Explain");
-    expect(progressStep({ nodeCount: 3, publicTests: scenario.publicTests, results: passing, freshness: "unverified" })).toBe("Test");
+    expect(progressStep({ nodeCount: 3, publicTests: scenario.publicTests, results: passing, freshness: "stale" })).toBe("Test");
   });
 });
 
@@ -238,7 +244,8 @@ describe("describeOutcome", () => {
     expect(`${described.heading} ${described.body}`).not.toMatch(/max/i);
     expect(described.heading).not.toMatch(/fails at/i);
     const failed = outcome.checks.find((check) => !check.passed);
-    expect(described.body).toContain(failed?.actual ?? "missing-actual");
+    expect(described.body).not.toContain(failed?.actual ?? "missing-actual");
+    expect(described.body).not.toMatch(/p95Ms|constraint missing|one of:/);
   });
 
   it("does not claim every allOf type is absent when the check is only partly satisfied", () => {
@@ -264,8 +271,9 @@ describe("describeOutcome", () => {
         architectureChecks: [{ id: "partial", label: "Needs a queue and a worker", requirementId: "dp-async", allOfTypes: ["message-queue", "worker"] }],
       } : test),
     });
-    expect(described.body).toContain("constraint missing");
-    expect(described.body).not.toMatch(/Nothing in this design is a Message queue or Background worker/);
+    expect(described.body).not.toContain("constraint missing");
+    expect(described.body).not.toMatch(/one of:|all of:/);
+    expect(described.body).toMatch(/Message queue|Background worker|missing/i);
   });
 
   it("does not blame a healthy node when the missing piece is the React application", () => {
@@ -317,6 +325,28 @@ describe("selected evidence", () => {
     expect(selectedOutcome([peak], "dp-normal")).toBeUndefined();
     expect(selectedOutcome([peak], null)?.testId).toBe(peak.testId);
     expect(selectedOutcome([peak], peak.testId)?.testId).toBe(peak.testId);
+  });
+});
+
+describe("clean up results", () => {
+  it("does not change simulation results", () => {
+    const architecture = fixture("document-processing-2-workers");
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const test = scenario.publicTests.find((item) => item.id === "dp-peak");
+    if (!test) throw new Error("dp-peak");
+    const before = evaluateScenarioTest(scenario, architecture, test, 42);
+    const cleaned = cleanArchitectureLayout(architecture);
+    const after = evaluateScenarioTest(scenario, cleaned, test, 42);
+    expect(after.passed).toBe(before.passed);
+    expect(after.simulation.p95Ms).toBe(before.simulation.p95Ms);
+    expect(after.simulation.throughput).toBe(before.simulation.throughput);
+    expect(after.checks).toEqual(before.checks);
+    expect(publicTestsReady({
+      publicTests: scenario.publicTests,
+      results: scenario.publicTests.map((item) => evaluateScenarioTest(scenario, fixture("document-processing-4-workers"), item, 42)),
+      freshnessByTest: Object.fromEntries(scenario.publicTests.map((item) => [item.id, "current"])),
+    })).toBe(true);
   });
 });
 

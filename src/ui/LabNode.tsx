@@ -10,8 +10,9 @@ import {
   nodeTone,
   queueSlots,
   replicaLabel,
+  nodeNameFontPx,
   replicaStackCount,
-  stateWords,
+  visibleStateWords,
   zoomBand,
   type NodeHealth,
 } from "./node-display";
@@ -57,7 +58,9 @@ const BLOCK_PATTERN: Record<ReturnType<typeof blockStateMark>["pattern"], string
 };
 
 export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
-  const band = useViewportStore((state) => zoomBand(state.transform[2]));
+  const zoom = useViewportStore((state) => state.transform[2]);
+  const band = zoomBand(zoom);
+  const nameSize = nodeNameFontPx(zoom, band === "full" ? 13 : 17);
   const metric = data.diagnosisHidden ? interviewSafeMetric(data) : nodeMetric(data);
   const rawTone = nodeTone(data.health);
   const tone = data.diagnosisHidden || (data.stale && rawTone === "load") ? "neutral" : rawTone;
@@ -74,13 +77,16 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
   if (band === "block") {
     return (
       <div
-        className={`lab-node relative flex h-[30px] w-[60px] items-center justify-center overflow-hidden rounded-[3px] ${tone === "neutral" ? "bg-line-strong text-foreground" : `${TONE_FILL[tone]} text-background`} ${selection}`}
+        className={`lab-node relative flex min-h-[30px] w-[76px] flex-col items-center justify-center overflow-hidden rounded-[3px] px-1 py-0.5 ${tone === "neutral" ? "bg-line-strong text-foreground" : `${TONE_FILL[tone]} text-background`} ${selection}`}
         style={{ backgroundImage: BLOCK_PATTERN[mark.pattern] }}
         data-testid={`node-${data.label}`}
         aria-label={accessibleName}
         title={accessibleName}
       >
         <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
+        <span className="line-clamp-2 text-center font-medium leading-tight" style={{ fontSize: nameSize }}>
+          {data.label}
+        </span>
         <span className="font-mono text-[14px] leading-none" data-testid={`node-state-${data.label}`} aria-hidden>
           {mark.glyph}
         </span>
@@ -109,12 +115,12 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
         aria-label={accessibleName}
       >
         <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
-        <div className={`truncate font-medium leading-[1.3] text-card-foreground ${band === "full" ? "text-[13px]" : "text-[17px]"}`}>
+        <div className="line-clamp-2 font-medium leading-[1.3] text-card-foreground" style={{ fontSize: nameSize }}>
           {data.label}
         </div>
-        {band === "compact" && (
-          <div className={`truncate text-[12px] leading-4 ${tone === "neutral" ? "text-muted-foreground" : TONE_TEXT[tone]}`} data-testid={`node-state-${data.label}`}>
-            {data.diagnosisHidden ? metric : stateWords(data.health)}
+        {band === "compact" && (data.diagnosisHidden || visibleStateWords(data.health)) && (
+          <div className={`line-clamp-2 text-[12px] leading-4 ${tone === "neutral" ? "text-muted-foreground" : TONE_TEXT[tone]}`} data-testid={`node-state-${data.label}`}>
+            {data.diagnosisHidden ? metric : visibleStateWords(data.health)}
           </div>
         )}
         {band === "full" && (

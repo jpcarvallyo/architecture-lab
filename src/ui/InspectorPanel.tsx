@@ -126,7 +126,7 @@ export function InspectorPanel({
                 })}</p>
               ) : (
                 <>
-                  <p className="font-medium">{sample.health}</p>
+                  {sample.health !== "healthy" && <p className="font-medium">{sample.health === "warn" ? "near capacity" : sample.health === "saturated" ? "over capacity" : sample.health === "unavailable" ? "down" : sample.health}</p>}
                   <p>{sample.detail}</p>
                 </>
               )}

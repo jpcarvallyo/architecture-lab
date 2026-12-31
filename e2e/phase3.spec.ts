@@ -41,8 +41,8 @@ test("interview hides diagnosis and restores it after assessment", async ({ page
   await buildSmallWorkers(page);
   await page.getByTestId("run-dp-peak").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Failed");
-  await expect(page.getByTestId("failed-check").first()).toContainText("Expected");
-  await expect(page.getByTestId("failed-check").first()).toContainText("Actual");
+  await expect(page.getByTestId("failed-check").first()).toBeVisible();
+  await expect(page.getByTestId("failed-check").first()).not.toContainText("constraint missing");
   await expect(page.getByTestId("simulation-panel")).not.toContainText("Origin:");
   await expect(page.getByTestId("simulation-panel")).not.toContainText("over capacity");
   await expect(page.getByTestId("node-Background worker")).not.toHaveAttribute("aria-label", /over capacity|down/);
@@ -55,7 +55,7 @@ test("interview hides diagnosis and restores it after assessment", async ({ page
   await expect(page.getByTestId("report-view")).toContainText("independent assessment");
   await page.getByTestId("open-review").click();
   await page.getByTestId("run-dp-peak").click();
-  await expect(page.getByTestId("failed-check").first()).toContainText("Origin:");
+  await expect(page.getByTestId("failed-check").first()).toContainText("failure shows up");
   await expect(page.getByTestId("simulation-panel")).toContainText("over capacity");
 });
 
@@ -109,8 +109,8 @@ test("locked interview hides campaign workflow diagnostics until review", async 
   await page.getByTestId("run-cg-f1").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Failed");
   await expect(page.getByTestId("evidence-metrics")).toBeVisible();
-  await expect(page.getByTestId("failed-check").first()).toContainText("Expected");
-  await expect(page.getByTestId("failed-check").first()).toContainText("Actual");
+  await expect(page.getByTestId("failed-check").first()).toBeVisible();
+  await expect(page.getByTestId("failed-check").first()).not.toContainText("constraint missing");
   await expect(page.getByTestId("workflow-trace")).toContainText("unauthorized executions");
   await expect(page.getByTestId("workflow-trace")).not.toContainText("No approval gate is configured");
   await expect(page.getByTestId("workflow-trace")).not.toContainText("Execution continued without a bound approval");

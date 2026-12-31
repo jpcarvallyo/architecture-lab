@@ -75,8 +75,8 @@ describe("interview presentation", () => {
     const restored = describeOutcome(outcome, scenario, false);
     expect(outcome.passed).toBe(false);
     expect(`${hidden.heading} ${hidden.body}`).not.toMatch(/over capacity|Engine origin|fails at/i);
-    expect(hidden.body).toContain("expected");
-    expect(hidden.body).toContain("actual");
+    expect(hidden.body).not.toMatch(/p95Ms|constraint missing|one of:|Engine origin/i);
+    expect(hidden.body.length).toBeGreaterThan(0);
     expect(`${restored.heading} ${restored.body}`).toMatch(/over capacity|Engine origin/i);
   });
 });

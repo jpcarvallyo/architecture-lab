@@ -2,7 +2,7 @@ import { cloneArchitecture } from "./architecture";
 import type { Architecture } from "./types";
 
 export const CLEANUP_ORIGIN = { x: 48, y: 48 };
-export const CLEANUP_COLUMN = 240;
+export const CLEANUP_COLUMN = 200;
 export const CLEANUP_ROW = 128;
 
 function ranksFor(architecture: Architecture): Map<string, number> {

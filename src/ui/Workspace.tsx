@@ -23,7 +23,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
 import { interviewClock, interviewDiagnosisHidden, visibleOutcome } from "./phase3-presentation";
 import { StaleSubmitDialog } from "./StaleSubmitDialog";
-import { evidenceFreshness, evidenceIdentity, freshnessFor, progressStep, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
+import { freshnessFor, progressStep, publicTestsReady, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
 
 type MobilePane = "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
 
@@ -122,13 +122,27 @@ export function Workspace() {
   const modelReplies = store.modelOptIn && modelConfigured;
   const companionTail = modeTail(modeText, modelReplies);
   const publicResults = store.results.filter((result) => result.visibility === "public");
+  const freshnessByTest = Object.fromEntries((scenario?.publicTests ?? []).map((test) => [
+    test.id,
+    freshnessFor(
+      test.id,
+      store.evidenceKeys,
+      store.architecture,
+      store.seed,
+      scenario?.id ?? "",
+      store.results.find((result) => result.testId === test.id),
+      scenario,
+    ),
+  ]));
   const freshness = publicResults.length === 0
     ? "current"
-    : worstFreshness(publicResults.map((result) => evidenceFreshness(
-      store.evidenceKeys[result.testId],
-      evidenceIdentity(store.architecture, result.testId, store.seed, scenario?.id ?? ""),
-    )));
-  const activeFreshness = freshnessFor(active?.testId, store.evidenceKeys, store.architecture, store.seed, scenario?.id ?? "");
+    : worstFreshness(publicResults.map((result) => freshnessByTest[result.testId] ?? "stale"));
+  const activeFreshness = freshnessFor(active?.testId, store.evidenceKeys, store.architecture, store.seed, scenario?.id ?? "", active, scenario);
+  const submitReady = publicTestsReady({
+    publicTests: scenario?.publicTests ?? [],
+    results: store.results,
+    freshnessByTest,
+  });
   const step = progressStep({
     nodeCount: store.architecture.nodes.length,
     publicTests: scenario?.publicTests ?? [],
@@ -236,7 +250,13 @@ export function Workspace() {
             </TopBarIconButton>
           </TooltipProvider>
           {scenario && store.mode !== "sandbox" && (
-            <Button size="sm" className={store.interviewLocked ? "bg-background text-foreground hover:bg-background/90" : ""} data-testid="submit-top" onClick={requestSubmit}>
+            <Button
+              size="sm"
+              variant={submitReady ? "default" : "outline"}
+              className={store.interviewLocked ? (submitReady ? "bg-background text-foreground hover:bg-background/90" : "border-background/40 bg-transparent text-background hover:bg-background/10 hover:text-background") : ""}
+              data-testid="submit-top"
+              onClick={requestSubmit}
+            >
               Submit
             </Button>
           )}
@@ -337,6 +357,7 @@ export function Workspace() {
                 justificationOpen={justificationOpen}
                 onJustificationOpen={setJustificationOpen}
                 onRequestSubmit={requestSubmit}
+                submitReady={submitReady}
               />
             </SectionFrame>
           </div>

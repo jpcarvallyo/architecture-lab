@@ -1,3 +1,4 @@
+import { Play } from "lucide-react";
 import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -5,6 +6,7 @@ import type { Justification } from "../grading/grade";
 import type { TestOutcome } from "../grading/evaluate";
 import type { Scenario } from "../scenarios/types";
 import { useLabStore } from "../store/lab-store";
+import { formatCheckLimit, formatCheckValue } from "./check-format";
 import { visibleSelectedTestName } from "./phase3-presentation";
 import { chartSeries, describeOutcome, displayMetric, type EvidenceFreshness } from "./workspace-evidence";
 
@@ -30,6 +32,7 @@ export function EvidenceDock({
   justificationOpen,
   onJustificationOpen,
   onRequestSubmit,
+  submitReady,
 }: {
   scenario: Scenario | null;
   active: TestOutcome | undefined;
@@ -41,6 +44,7 @@ export function EvidenceDock({
   justificationOpen: boolean;
   onJustificationOpen: (open: boolean) => void;
   onRequestSubmit: () => void;
+  submitReady: boolean;
 }) {
   const store = useLabStore();
   const publicTests = scenario?.publicTests ?? [];
@@ -50,6 +54,7 @@ export function EvidenceDock({
     ?? (store.report ? scenario?.hiddenTests.find((item) => item.id === active?.testId) : undefined);
   const p95Limit = test?.checks.find((check) => check.metric === "p95Ms")?.value;
   const chart = chartSeries(active?.simulation.timeline ?? [], previous?.simulation.timeline ?? []);
+  const frontend = scenario?.track === "frontend";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -57,26 +62,43 @@ export function EvidenceDock({
         {publicTests.map((item) => {
           const result = store.results.find((entry) => entry.testId === item.id);
           const state = result ? (result.passed ? "Passed" : "Failed") : "Not run";
+          const selected = store.activeResultId === item.id;
           return (
             <div key={item.id} className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 data-testid={`test-tab-${item.id}`}
-                className={`rounded-md px-2 py-1 text-xs ${store.activeResultId === item.id ? "bg-muted font-medium" : "text-muted-foreground"}`}
+                aria-pressed={selected}
+                className={`rounded-md px-2 py-1 text-xs ${selected ? "bg-muted font-medium text-foreground ring-1 ring-border" : "text-muted-foreground"} ${state === "Failed" ? "text-fail" : ""}`}
                 onClick={() => store.selectResult(item.id)}
               >
                 {item.name} {state}
               </button>
-              <Button size="sm" variant="outline" data-testid={`run-${item.id}`} onClick={() => store.runTest(item.id)}>
-                Run
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Run ${item.name}`}
+                data-testid={`run-${item.id}`}
+                onClick={() => store.runTest(item.id)}
+              >
+                <Play className="size-3" aria-hidden />
               </Button>
             </div>
           );
         })}
         {store.report && scenario?.hiddenTests.map((item) => (
-          <Button key={item.id} size="sm" variant="outline" data-testid={`run-${item.id}`} onClick={() => store.runTest(item.id)}>
-            {item.name}
-          </Button>
+          <div key={item.id} className="flex shrink-0 items-center gap-1">
+            <span className="text-xs text-muted-foreground">{item.name}</span>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Run ${item.name}`}
+              data-testid={`run-${item.id}`}
+              onClick={() => store.runTest(item.id)}
+            >
+              <Play className="size-3" aria-hidden />
+            </Button>
+          </div>
         ))}
         <Button size="sm" className="ml-auto shrink-0" data-testid="run-all-public" onClick={() => store.runAllPublicTests()}>
           Run all tests
@@ -90,8 +112,8 @@ export function EvidenceDock({
         {freshness !== "current" && active && (
           <div className="mt-2">
             <p className="text-[15px] font-medium">{active.name} results are from rev {active.simulation.architectureRevision}</p>
-            <p className="text-xs text-load">{freshness === "unverified" ? "Unverified" : "Out of date"}</p>
-            <p className="text-xs text-muted-foreground">The design has changed since this run, or the session no longer has the snapshot this result used. Run the tests again to see what your change did.</p>
+            <p className="text-xs text-load">Out of date</p>
+            <p className="text-xs text-muted-foreground">The design has changed since this run. Run the tests again to see what your change did.</p>
           </div>
         )}
         {active && described && !justificationOpen && (
@@ -104,32 +126,34 @@ export function EvidenceDock({
                 <span className="shrink-0 font-mono text-[11px] text-muted-foreground">rev {active.simulation.architectureRevision}</span>
               </p>
               <p className="mt-1 text-sm leading-5">{described.heading}. {described.body}</p>
-              <div className="mt-2 grid grid-cols-2 gap-2 text-xs" data-testid="evidence-metrics">
-                <p className="rounded-lg bg-muted/70 px-2 py-1.5">Throughput {active.simulation.throughput}/s</p>
-                <p className="rounded-lg bg-muted/70 px-2 py-1.5">p95 {active.simulation.p95Ms} ms</p>
-                <p className="rounded-lg bg-muted/70 px-2 py-1.5">Errors {(active.simulation.errorRate * 100).toFixed(1)}%</p>
-                <p className="rounded-lg bg-muted/70 px-2 py-1.5">Availability {(active.simulation.availability * 100).toFixed(1)}%</p>
-              </div>
-              <details className="mt-2 text-xs text-muted-foreground">
-                <summary className="cursor-pointer">More run metrics</summary>
-                <p className="mt-1">Cost ${active.simulation.estimatedCostUsd} · tokens {active.simulation.tokenConsumption} · recovery {displayMetric(active.simulation.recoverySec)}{active.simulation.recoverySec === Number.POSITIVE_INFINITY ? "" : "s"}</p>
-                {previous && <p className="mt-1">Previous p95 {previous.simulation.p95Ms} ms, errors {(previous.simulation.errorRate * 100).toFixed(1)}%</p>}
-              </details>
-              {scenario?.track === "frontend" ? (
+              {frontend ? (
                 <FrontendCommit outcome={active} />
               ) : (
-                <div className="mt-2 h-28">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={chart}>
-                      <XAxis dataKey="t" hide />
-                      <YAxis hide domain={["auto", "auto"]} />
-                      <ChartTooltip />
-                      {typeof p95Limit === "number" && <ReferenceLine y={p95Limit} stroke="var(--ink-3)" strokeDasharray="4 4" />}
-                      {previous && <Line type="monotone" dataKey="previous" stroke="var(--ink-3)" dot={false} strokeWidth={1} />}
-                      <Line type="monotone" dataKey="p95Ms" stroke={active.passed ? "var(--foreground)" : "var(--load)"} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+                <>
+                  <div className="mt-2 grid grid-cols-2 gap-2 text-xs" data-testid="evidence-metrics">
+                    <p className="rounded-lg bg-muted/70 px-2 py-1.5">Throughput {active.simulation.throughput}/s</p>
+                    <p className="rounded-lg bg-muted/70 px-2 py-1.5">p95 {active.simulation.p95Ms} ms</p>
+                    <p className="rounded-lg bg-muted/70 px-2 py-1.5">Errors {(active.simulation.errorRate * 100).toFixed(1)}%</p>
+                    <p className="rounded-lg bg-muted/70 px-2 py-1.5">Availability {(active.simulation.availability * 100).toFixed(1)}%</p>
+                  </div>
+                  <details className="mt-2 text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">More run metrics</summary>
+                    <p className="mt-1">Cost ${active.simulation.estimatedCostUsd} · tokens {active.simulation.tokenConsumption} · recovery {displayMetric(active.simulation.recoverySec)}{active.simulation.recoverySec === Number.POSITIVE_INFINITY ? "" : "s"}</p>
+                    {previous && <p className="mt-1">Previous p95 {previous.simulation.p95Ms} ms, errors {(previous.simulation.errorRate * 100).toFixed(1)}%</p>}
+                  </details>
+                  <div className="mt-2 h-28">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={chart}>
+                        <XAxis dataKey="t" hide />
+                        <YAxis hide domain={["auto", "auto"]} />
+                        <ChartTooltip />
+                        {typeof p95Limit === "number" && <ReferenceLine y={p95Limit} stroke="var(--ink-3)" strokeDasharray="4 4" />}
+                        {previous && <Line type="monotone" dataKey="previous" stroke="var(--ink-3)" dot={false} strokeWidth={1} />}
+                        <Line type="monotone" dataKey="p95Ms" stroke={active.passed ? "var(--foreground)" : "var(--load)"} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </>
               )}
               {active.simulation.workflowTrace.length > 0 && (
                 <div className="mt-2 rounded border border-border p-2 text-xs" data-testid="workflow-trace">
@@ -145,8 +169,8 @@ export function EvidenceDock({
                 </div>
               )}
             </div>
-            <div className="overflow-x-auto">
-            <table className="w-full min-w-[32rem] text-left text-xs">
+            <div className="min-w-0">
+            <table className="w-full table-fixed text-left text-xs">
               <thead>
                 <tr className="text-ink-3">
                   <th className="py-1 pr-2 font-medium">Check</th>
@@ -159,24 +183,26 @@ export function EvidenceDock({
                 {active.checks.map((check) => {
                   const prior = previous?.checks.find((item) => item.label === check.label);
                   return (
-                    <tr key={check.label} className="border-t border-border align-top">
-                      <td className="py-1 pr-2 break-words">{check.label}</td>
-                      <td className={`py-1 pr-2 font-mono break-words ${check.passed ? "" : "text-fail"}`}>{check.actual.includes("Infinity") ? "Never" : check.actual}</td>
-                      <td className="py-1 pr-2 font-mono break-words">{check.expected}</td>
-                      <td className="py-1 font-mono break-words">{prior?.actual ?? "none"}</td>
+                    <tr
+                      key={check.label}
+                      className="border-t border-border align-top"
+                      data-testid={check.passed ? undefined : "failed-check"}
+                    >
+                      <td className="py-1 pr-2 break-words">
+                        {check.label}
+                        {!check.passed && !diagnosisHidden && (
+                          <p className="mt-1 text-muted-foreground">{check.consequence}</p>
+                        )}
+                      </td>
+                      <td className={`py-1 pr-2 font-mono break-words ${check.passed ? "" : "text-fail"}`}>{formatCheckValue(check)}</td>
+                      <td className="py-1 pr-2 font-mono break-words">{formatCheckLimit(check)}</td>
+                      <td className="py-1 font-mono break-words">{prior ? formatCheckValue(prior) : "none"}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
             </div>
-            {active.checks.filter((check) => !check.passed).map((check) => (
-              <div key={check.label} className="rounded-lg bg-fail/10 p-2.5 text-xs leading-5 xl:col-span-2" data-testid="failed-check">
-                <p>{check.label}</p>
-                <p>Expected {check.expected}. Actual {check.actual.includes("Infinity") ? check.actual.replace("Infinity", "Never") : check.actual}.</p>
-                {!diagnosisHidden && <p>Origin: {check.originLabel ?? "path"}. {check.consequence}</p>}
-              </div>
-            ))}
           </div>
         )}
         {evidenceStale && !active && (
@@ -203,7 +229,7 @@ export function EvidenceDock({
                   ))}
                 </div>
                 <div>
-                  <Button data-testid="submit-interview" onClick={onRequestSubmit}>Submit architecture</Button>
+                  <Button variant={submitReady ? "default" : "outline"} data-testid="submit-interview" onClick={onRequestSubmit}>Submit architecture</Button>
                 </div>
               </div>
             )}
@@ -218,15 +244,26 @@ export function EvidenceDock({
 function FrontendCommit({ outcome }: { outcome: TestOutcome }) {
   const renderMs = outcome.simulation.p50Ms;
   const frames = Math.max(1, Math.ceil(renderMs / 16.7));
+  const chart = outcome.simulation.timeline.map((point) => ({ t: point.t, renderMs: point.p95Ms }));
   return (
     <div className="mt-2 text-xs">
-      <p>Render time {displayMetric(renderMs)} ms against 16.7 ms frames.</p>
+      <div className="h-28">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={chart}>
+            <XAxis dataKey="t" hide />
+            <YAxis hide domain={["auto", "auto"]} />
+            <ChartTooltip />
+            <Line type="monotone" dataKey="renderMs" stroke={outcome.passed ? "var(--foreground)" : "var(--load)"} dot={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="mt-2">Render time {displayMetric(renderMs)} ms against 16.7 ms frames.</p>
       <div className="mt-2 flex h-8 items-end gap-px" aria-hidden>
         {Array.from({ length: Math.min(frames, 12) }, (_, index) => (
           <span key={index} className={`h-full flex-1 ${index === 0 ? "bg-load" : "bg-border"}`} />
         ))}
       </div>
-      <p className="mt-2 font-mono">Main thread {outcome.simulation.mainThreadUtilization}. Dropped frames {outcome.simulation.droppedFrames}.</p>
+      <p className="mt-2 font-mono">Main thread {Math.round(outcome.simulation.mainThreadUtilization * 100)}%. Dropped frames {outcome.simulation.droppedFrames}.</p>
     </div>
   );
 }
