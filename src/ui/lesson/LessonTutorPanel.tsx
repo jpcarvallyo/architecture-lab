@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { QueueSettings } from "../../learning/queue-model";
@@ -51,6 +51,7 @@ export function LessonTutorPanel({
 }) {
   const logRef = useRef<HTMLDivElement>(null);
   const stickToLatest = useRef(true);
+  const [pendingShowId, setPendingShowId] = useState<string | null>(null);
   const visibleSuggestions = suggestions.filter(
     (question) => !turns.some((turn) => turn.settingsKey === settingsKey && turn.question === question.text),
   );
@@ -112,9 +113,19 @@ export function LessonTutorPanel({
             <p className="text-sm leading-6">{turn.answer}</p>
             {turn.back && <p className="text-sm leading-6 text-proposal">{turn.back}</p>}
             {showButtons && turn.show && onShow && (
-              <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => onShow(turn.show!.settings)}>
-                {turn.show.label}
-              </Button>
+              <TutorShowAction
+                turnId={turn.id}
+                label={turn.show.label}
+                stale={turn.settingsKey !== settingsKey}
+                pending={pendingShowId === turn.id}
+                onAskTry={() => setPendingShowId(turn.id)}
+                onCancel={() => setPendingShowId(null)}
+                onConfirm={() => {
+                  if (turn.settingsKey !== settingsKey) return;
+                  onShow(turn.show!.settings);
+                  setPendingShowId(null);
+                }}
+              />
             )}
           </article>
         ))}
@@ -145,5 +156,44 @@ export function LessonTutorPanel({
         <Button type="submit" disabled={thinking || !draft.trim()} data-testid="lesson-tutor-ask">Ask</Button>
       </form>
     </section>
+  );
+}
+
+function TutorShowAction({
+  turnId,
+  label,
+  stale,
+  pending,
+  onAskTry,
+  onCancel,
+  onConfirm,
+}: {
+  turnId: string;
+  label: string;
+  stale: boolean;
+  pending: boolean;
+  onAskTry: () => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (stale) {
+    return (
+      <p className="mt-1 text-sm text-muted-foreground" data-testid={`tutor-show-stale-${turnId}`}>
+        {label} is stale because the settings changed.
+      </p>
+    );
+  }
+  if (!pending) {
+    return (
+      <Button type="button" variant="outline" size="sm" className="mt-1" data-testid="tutor-show" onClick={onAskTry}>
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <div className="mt-1 flex flex-wrap gap-2">
+      <Button type="button" size="sm" data-testid="tutor-show-try" onClick={onConfirm}>Try</Button>
+      <Button type="button" variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
+    </div>
   );
 }

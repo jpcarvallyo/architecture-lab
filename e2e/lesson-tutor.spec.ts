@@ -59,8 +59,24 @@ test("Show me it breaking again sets the limit to 480", async ({ page }) => {
   await openTutor(page);
   await page.getByRole("button", { name: "Why did this work?" }).click();
   await page.getByRole("button", { name: "Show me it breaking again" }).click();
+  await expect(page.getByRole("button", { name: "240" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("tutor-show-try").click();
   await expect(page.getByRole("button", { name: "480" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("chart-axis-label").filter({ hasText: "4 s" })).toBeVisible();
+  await page.getByTestId("lesson-settings-undo").click();
+  await expect(page.getByRole("button", { name: "240" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a show action goes stale after the settings change", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "240" }).click();
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why did this work?" }).click();
+  await page.getByRole("button", { name: "960" }).click();
+  await expect(page.getByText("Show me it breaking again is stale because the settings changed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show me it breaking again" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "960" })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("Predict built-in answers do not contain the result", async ({ page }) => {

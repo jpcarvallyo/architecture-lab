@@ -84,6 +84,7 @@ export function BackpressureLesson({
   const [localReference, setLocalReference] = useState(false);
   const showingReference = onReference ? reference : localReference;
   const [settings, setSettings] = useState<QueueSettings>(START);
+  const [settingsPast, setSettingsPast] = useState<QueueSettings[]>([]);
   const [playhead, setPlayhead] = useState(0);
   const [watchDone, setWatchDone] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -182,11 +183,23 @@ export function BackpressureLesson({
     });
   }, [reducedMotion, step, watchDone]);
 
-  const changeSettings = (nextSettings: QueueSettings) => {
+  const applySettings = (nextSettings: QueueSettings) => {
     setSettings(nextSettings);
     const found = solutionFor(nextSettings);
     if (!found || progressRef.current.fixesFound[found]) return;
     persist({ ...progressRef.current, fixesFound: { ...progressRef.current.fixesFound, [found]: true } });
+  };
+
+  const changeSettings = (nextSettings: QueueSettings) => {
+    setSettingsPast((past) => [...past, settings]);
+    applySettings(nextSettings);
+  };
+
+  const undoSettings = () => {
+    const previous = settingsPast.at(-1);
+    if (!previous) return;
+    setSettingsPast((past) => past.slice(0, -1));
+    setSettings(previous);
   };
 
   if (!concept) return null;
@@ -373,6 +386,8 @@ export function BackpressureLesson({
           onExplain={() => advance("explain")}
           onApply={() => advance("apply")}
           onSettings={changeSettings}
+          onUndoSettings={undoSettings}
+          canUndoSettings={settingsPast.length > 0}
           onExplanation={persistExplanation}
           onCheck={() => {
             setChecked(true);
@@ -483,6 +498,8 @@ function Instructions(props: {
   onExplain: () => void;
   onApply: () => void;
   onSettings: (settings: QueueSettings) => void;
+  onUndoSettings: () => void;
+  canUndoSettings: boolean;
   onExplanation: (value: string) => void;
   onCheck: () => void;
   onTick: (id: string, on: boolean) => void;
@@ -537,7 +554,7 @@ function Instructions(props: {
     return (
       <>
         <p className="text-[15px] leading-relaxed text-muted-foreground">{BACKPRESSURE.fix.task}</p>
-        <FixControls settings={props.settings} onSettings={props.onSettings} />
+        <FixControls settings={props.settings} onSettings={props.onSettings} onUndo={props.onUndoSettings} canUndo={props.canUndoSettings} />
         <p className="text-sm leading-6" aria-live="polite">{props.explanation}</p>
         {props.progress.fixesFound.limit && <p className="text-sm">{BACKPRESSURE.fix.found.limit}</p>}
         {props.progress.fixesFound.workers && <p className="text-sm">{BACKPRESSURE.fix.found.workers}</p>}
@@ -657,9 +674,22 @@ function ApplyOrExplain(props: {
   );
 }
 
-function FixControls({ settings, onSettings }: { settings: QueueSettings; onSettings: (settings: QueueSettings) => void }) {
+function FixControls({
+  settings,
+  onSettings,
+  onUndo,
+  canUndo,
+}: {
+  settings: QueueSettings;
+  onSettings: (settings: QueueSettings) => void;
+  onUndo: () => void;
+  canUndo: boolean;
+}) {
   return (
     <div className="flex flex-col gap-3">
+      <Button type="button" variant="outline" size="sm" className="self-start" data-testid="lesson-settings-undo" disabled={!canUndo} onClick={onUndo}>
+        Undo
+      </Button>
       <div className="flex items-center justify-between gap-3">
         <span>Workers at 40/s each</span>
         <div className="flex items-center gap-2">
