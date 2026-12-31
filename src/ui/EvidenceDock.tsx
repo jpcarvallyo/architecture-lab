@@ -5,6 +5,7 @@ import type { Justification } from "../grading/grade";
 import type { TestOutcome } from "../grading/evaluate";
 import type { Scenario } from "../scenarios/types";
 import { useLabStore } from "../store/lab-store";
+import { visibleSelectedTestName } from "./phase3-presentation";
 import { chartSeries, describeOutcome, displayMetric, type EvidenceFreshness } from "./workspace-evidence";
 
 const JUSTIFICATION_FIELDS = [
@@ -25,6 +26,7 @@ export function EvidenceDock({
   selectedTestId,
   freshness,
   evidenceStale,
+  diagnosisHidden,
   justificationOpen,
   onJustificationOpen,
   onRequestSubmit,
@@ -35,16 +37,15 @@ export function EvidenceDock({
   selectedTestId: string | null;
   freshness: EvidenceFreshness;
   evidenceStale: boolean;
+  diagnosisHidden: boolean;
   justificationOpen: boolean;
   onJustificationOpen: (open: boolean) => void;
   onRequestSubmit: () => void;
 }) {
   const store = useLabStore();
   const publicTests = scenario?.publicTests ?? [];
-  const described = active && scenario ? describeOutcome(active, scenario) : null;
-  const selectedName = publicTests.find((item) => item.id === selectedTestId)?.name
-    ?? scenario?.hiddenTests.find((item) => item.id === selectedTestId)?.name
-    ?? selectedTestId;
+  const described = active && scenario ? describeOutcome(active, scenario, diagnosisHidden) : null;
+  const selectedName = visibleSelectedTestName(selectedTestId, scenario, Boolean(store.report)) ?? "Selected test";
   const test = scenario?.publicTests.find((item) => item.id === active?.testId)
     ?? (store.report ? scenario?.hiddenTests.find((item) => item.id === active?.testId) : undefined);
   const p95Limit = test?.checks.find((check) => check.metric === "p95Ms")?.value;
@@ -171,7 +172,7 @@ export function EvidenceDock({
               <div key={check.label} className="rounded-lg bg-fail/10 p-2.5 text-xs leading-5 xl:col-span-2" data-testid="failed-check">
                 <p>{check.label}</p>
                 <p>Expected {check.expected}. Actual {check.actual.includes("Infinity") ? check.actual.replace("Infinity", "Never") : check.actual}.</p>
-                <p>Origin: {check.originLabel ?? "path"}. {check.consequence}</p>
+                {!diagnosisHidden && <p>Origin: {check.originLabel ?? "path"}. {check.consequence}</p>}
               </div>
             ))}
           </div>

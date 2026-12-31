@@ -43,7 +43,10 @@ export function CompanionPanel({
           {modelConfigured ? "Model replies" : "Offline"}
         </label>
       </div>
-      <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-auto">
+      {store.interviewLocked && (
+        <p className="mt-2 text-sm leading-5 text-muted-foreground">Can clarify the brief, make a change you name, run a test, and report its numbers. Will not assess or suggest.</p>
+      )}
+      <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-auto">
         {store.conversation.length === 0 && (
           <p className="text-sm leading-6 text-muted-foreground">
             {store.interviewLocked
@@ -52,18 +55,21 @@ export function CompanionPanel({
           </p>
         )}
         {store.conversation.map((turn, index) => (
-          <div key={`${turn.role}-${index}`} className={`max-w-[92%] rounded-2xl px-3 py-2 text-sm leading-5 ${turn.role === "user" ? "ml-auto bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
+          <div
+            key={`${turn.role}-${index}`}
+            className={turn.role === "user"
+              ? "ml-auto max-w-[88%] rounded-md border border-border bg-card px-3 py-2 text-sm leading-5"
+              : "max-w-full text-sm leading-6"}
+          >
             {turn.text}
           </div>
         ))}
         {store.activity.map((entry) => (
-          <div key={entry.id} className="rounded-xl border border-border/80 px-3 py-2" data-testid="activity-entry">
-            <p className="text-xs text-muted-foreground">
+          <div key={entry.id} className="font-mono text-xs leading-5 text-muted-foreground" data-testid="activity-entry">
+            <p>
               {entry.summary} · rev {entry.revision} · {entry.source === "assistant" ? "Assistant" : "You"}
+              {entry.lines.length > 0 ? ` · ${entry.lines.map((line) => line.text).join(" · ")}` : ""}
             </p>
-            <ul className="mt-1 space-y-0.5 text-sm leading-5">
-              {entry.lines.map((line) => <li key={`${entry.id}-${line.text}`}>{line.text}</li>)}
-            </ul>
           </div>
         ))}
         <div ref={conversationEnd} />
@@ -84,7 +90,7 @@ export function CompanionPanel({
           onMessage("");
         }}
       >
-        <Input value={message} onChange={(event) => onMessage(event.target.value)} placeholder="Ask about this design" data-testid="assistant-input" />
+        <Input value={message} onChange={(event) => onMessage(event.target.value)} placeholder={store.interviewLocked ? "Ask about the brief, or direct a change" : "Ask about this design"} data-testid="assistant-input" />
         <Button type="submit">Send</Button>
       </form>
       <span className="sr-only">{modelReplies ? "Model replies enabled" : "Offline companion"}</span>

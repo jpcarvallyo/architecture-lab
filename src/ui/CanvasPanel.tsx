@@ -20,6 +20,7 @@ import { InspectorPanel } from "./InspectorPanel";
 import { LabEdge, type LabFlowEdge } from "./LabEdge";
 import { LabNode, type LabFlowNode, type LabNodeData } from "./LabNode";
 import { nodeAccessibleName, nodeMetric } from "./node-display";
+import { interviewDiagnosisHidden, interviewSafeMetric, visibleOutcome } from "./phase3-presentation";
 import { evidenceFreshness, evidenceIdentity, selectedOutcome } from "./workspace-evidence";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
@@ -56,6 +57,9 @@ function CanvasInner() {
   const evidenceKeys = useLabStore((state) => state.evidenceKeys);
   const seed = useLabStore((state) => state.seed);
   const scenarioId = useLabStore((state) => state.scenarioId);
+  const interviewLocked = useLabStore((state) => state.interviewLocked);
+  const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
+  const reportPresent = useLabStore((state) => Boolean(state.report));
   const selectedNodeId = useLabStore((state) => state.selectedNodeId);
   const selectedEdgeId = useLabStore((state) => state.selectedEdgeId);
   const connectFromId = useLabStore((state) => state.connectFromId);
@@ -98,7 +102,8 @@ function CanvasInner() {
     };
   }, [fit]);
 
-  const active = selectedOutcome(results, activeResultId);
+  const active = visibleOutcome(selectedOutcome(results, activeResultId), reportPresent);
+  const diagnosisHidden = interviewDiagnosisHidden(interviewLocked, reviewUnlocked);
   const stale = Boolean(active && evidenceFreshness(evidenceKeys[active.testId], evidenceIdentity(architecture, active.testId, seed, scenarioId ?? "")) !== "current");
   const latest = activity.at(-1);
   const selected = architecture.nodes.find((node) => node.id === selectedNodeId) ?? null;
@@ -132,17 +137,20 @@ function CanvasInner() {
           queueDepth: nodeSample?.queueDepth ?? null,
           mark,
           stale,
+          diagnosisHidden,
         };
         return {
           id: node.id,
           type: "lab",
           position: node.position,
           selected: node.id === selectedNodeId,
-          ariaLabel: nodeAccessibleName(data.label, data.health, nodeMetric(data)),
+          ariaLabel: diagnosisHidden
+            ? `${data.label}, ${interviewSafeMetric(data)}`
+            : nodeAccessibleName(data.label, data.health, nodeMetric(data)),
           data,
         };
       }),
-    [architecture.nodes, active, selectedNodeId, latest, stale],
+    [architecture.nodes, active, selectedNodeId, latest, stale, diagnosisHidden],
   );
 
   const edges: LabFlowEdge[] = useMemo(
@@ -221,7 +229,7 @@ function CanvasInner() {
       </div>
       {desktop && (selected || selectedEdge) && (
         <div className="w-[296px] shrink-0 overflow-auto border-l border-border bg-panel p-2">
-          <InspectorPanel node={selected} edge={selected ? null : selectedEdge} sample={sample} onClose={closeInspector} />
+          <InspectorPanel node={selected} edge={selected ? null : selectedEdge} sample={sample} diagnosisHidden={diagnosisHidden} onClose={closeInspector} />
         </div>
       )}
       <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2">

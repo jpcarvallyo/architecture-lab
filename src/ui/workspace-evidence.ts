@@ -93,8 +93,18 @@ function checkLimit(check: CheckOutcome): string {
   return `${check.label}: expected ${check.expected}, actual ${check.actual}`;
 }
 
-export function describeOutcome(outcome: TestOutcome, scenario: Scenario): OutcomeDescription {
+export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDiagnosis = false): OutcomeDescription {
   const heading = outcome.passed ? `${outcome.name} holds` : `${outcome.name} fails`;
+  if (hideDiagnosis) {
+    const failed = outcome.checks.filter((check) => !check.passed);
+    if (failed.length === 0) {
+      return { heading, body: `Observed throughput ${outcome.simulation.throughput}/s, p95 ${outcome.simulation.p95Ms} ms.` };
+    }
+    return {
+      heading,
+      body: failed.map((check) => `${check.label}: expected ${check.expected}, actual ${check.actual}`).join(". "),
+    };
+  }
   if (outcome.passed) {
     const arrival = scenario.publicTests.find((test) => test.id === outcome.testId)?.workload.arrivalRps ?? scenario.baseWorkload.arrivalRps;
     return {

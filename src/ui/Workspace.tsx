@@ -21,6 +21,7 @@ import { clampLayout, DEFAULT_LAYOUT, layoutForInspector, loadLayout, saveLayout
 import { RequirementsBrief } from "./RequirementsBrief";
 import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
+import { interviewClock, interviewDiagnosisHidden, visibleOutcome } from "./phase3-presentation";
 import { StaleSubmitDialog } from "./StaleSubmitDialog";
 import { evidenceFreshness, evidenceIdentity, freshnessFor, progressStep, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
 
@@ -78,8 +79,13 @@ export function Workspace() {
     scenario: scenario ?? null,
     selectedLabel: selected?.label ?? null,
   });
-  const active = selectedOutcome(store.results, store.activeResultId);
+  const active = visibleOutcome(selectedOutcome(store.results, store.activeResultId), Boolean(store.report));
   const previous = store.previousResults.find((result) => result.testId === active?.testId);
+  const diagnosisHidden = interviewDiagnosisHidden(store.interviewLocked, store.reviewUnlocked);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const interviewTime = store.interviewLocked && scenario
+    ? interviewClock(store.startedAt, scenario.durationMin, nowMs)
+    : null;
   const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
   const collapsed = store.collapsed;
   const desktop = useDesktopLayout();
@@ -119,6 +125,12 @@ export function Workspace() {
     conversationEnd.current?.scrollIntoView({ block: "end" });
   }, [store.conversation.length]);
 
+  useEffect(() => {
+    if (!store.interviewLocked) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [store.interviewLocked]);
+
   const updateLayout = (patch: Partial<PaneLayout>) => {
     setLayout((current) => clampLayout({ ...current, ...patch }, { width: window.innerWidth, height: window.innerHeight }));
   };
@@ -140,45 +152,56 @@ export function Workspace() {
 
   return (
     <div className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground">
-      <div className="flex h-12 shrink-0 items-center gap-1 overflow-hidden border-b border-border bg-panel px-1.5 sm:gap-2 sm:px-3">
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger
-              type="button"
-              aria-label="Dashboard"
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-muted"
-              onClick={() => store.setView("dashboard")}
-            >
-              <LogoMark className="size-6.5" />
-            </TooltipTrigger>
-            <TooltipContent>Dashboard</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <strong className="min-w-0 truncate text-sm font-semibold" title={scenario?.title ?? "Sandbox"}>{scenario?.title ?? "Sandbox"}</strong>
-        {!desktop && <SessionMode text={modeText} className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground" />}
-        <ol className="mx-auto hidden items-center gap-3 text-xs text-ink-3 lg:flex" aria-label="Progress steps">
+      <div className={`flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b px-1.5 py-1 sm:gap-2 sm:px-3 lg:h-12 lg:flex-nowrap lg:overflow-hidden lg:py-0 ${store.interviewLocked ? "border-transparent bg-foreground text-background" : "border-border bg-panel"}`}>
+        {store.interviewLocked ? (
+          <>
+            <strong className="shrink-0 text-sm font-semibold">Interview in progress</strong>
+            <Button size="sm" variant="ghost" className="shrink-0 text-background hover:bg-background/10 hover:text-background" aria-label="Dashboard" onClick={() => store.setView("dashboard")}>
+              Dashboard
+            </Button>
+          </>
+        ) : (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger
+                type="button"
+                aria-label="Dashboard"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-muted"
+                onClick={() => store.setView("dashboard")}
+              >
+                <LogoMark className="size-6.5" />
+              </TooltipTrigger>
+              <TooltipContent>Dashboard</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+        <strong className="min-w-[6rem] truncate text-sm font-semibold" title={scenario?.title ?? "Sandbox"}>{scenario?.title ?? "Sandbox"}</strong>
+        {interviewTime && <span className="ml-auto shrink-0 font-mono text-sm" data-testid="interview-timer">{interviewTime.label}</span>}
+        {!desktop && <SessionMode text={modeText} className={`shrink-0 whitespace-nowrap text-[11px] ${store.interviewLocked ? "text-background/80" : "text-muted-foreground"}`} />}
+        <ol className={`mx-auto hidden items-center gap-3 text-xs ${store.interviewLocked ? "text-background/70 xl:flex" : "text-ink-3 lg:flex"}`} aria-label="Progress steps">
           {STEPS.map((item) => (
-            <li key={item} className={item === step ? "font-medium text-foreground underline underline-offset-4" : ""}>{item}</li>
+            <li key={item} className={item === step ? `font-medium underline underline-offset-4 ${store.interviewLocked ? "text-background" : "text-foreground"}` : ""}>{item}</li>
           ))}
         </ol>
         {store.interviewLocked && (
-          <Button size="sm" variant="outline" className="shrink-0" data-testid="abandon-to-tutor" aria-label="Abandon and open tutor" onClick={() => void store.abandonToTutor()}>
+          <Button size="sm" variant="outline" className="shrink-0 border-background/40 bg-transparent text-background hover:bg-background/10 hover:text-background" data-testid="abandon-to-tutor" aria-label="Abandon and open tutor" onClick={() => void store.abandonToTutor()}>
             <span className="sm:hidden">Abandon</span>
             <span className="hidden sm:inline">Abandon and open tutor</span>
           </Button>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
-          <Button size="sm" variant="ghost" aria-label="Undo" onClick={() => store.undo()}>
+        <div className={`${interviewTime ? "" : "ml-auto"} flex shrink-0 items-center gap-0.5 sm:gap-1`}>
+          <Button size="sm" variant="ghost" className={store.interviewLocked ? "text-background hover:bg-background/10 hover:text-background" : ""} aria-label="Undo" onClick={() => store.undo()}>
             <Undo2 className="size-4 sm:hidden" aria-hidden />
             <span className="hidden sm:inline">Undo</span>
           </Button>
-          <Button size="sm" variant="ghost" aria-label="Redo" onClick={() => store.redo()}>
+          <Button size="sm" variant="ghost" className={store.interviewLocked ? "text-background hover:bg-background/10 hover:text-background" : ""} aria-label="Redo" onClick={() => store.redo()}>
             <Redo2 className="size-4 sm:hidden" aria-hidden />
             <span className="hidden sm:inline">Redo</span>
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            className={store.interviewLocked ? "text-background hover:bg-background/10 hover:text-background" : ""}
             data-testid="theme-toggle"
             aria-label={store.theme === "dark" ? "Light" : "Dark"}
             onClick={() => store.setTheme(store.theme === "dark" ? "light" : "dark")}
@@ -187,14 +210,14 @@ export function Workspace() {
             <span className="hidden sm:inline">{store.theme === "dark" ? "Light" : "Dark"}</span>
           </Button>
           {scenario && store.mode !== "sandbox" && (
-            <Button size="sm" data-testid="submit-top" onClick={requestSubmit}>
+            <Button size="sm" className={store.interviewLocked ? "bg-background text-foreground hover:bg-background/90" : ""} data-testid="submit-top" onClick={requestSubmit}>
               Submit
             </Button>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label="More"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md ${store.interviewLocked ? "text-background/80 hover:bg-background/10 hover:text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
             >
               <MoreHorizontal className="size-4" aria-hidden />
             </DropdownMenuTrigger>
@@ -210,7 +233,7 @@ export function Workspace() {
           ["requirements", "Brief"],
           ["canvas", "Canvas"],
           ["inspector", "Inspector"],
-          ["assistant", "Companion"],
+          ["assistant", store.interviewLocked ? "Interviewer" : "Companion"],
           ["simulation", "Evidence"],
         ] as const).map(([pane, label]) => (
           <Button key={pane} size="sm" variant={mobilePane === pane ? "default" : "ghost"} onClick={() => setMobilePane(pane)}>
@@ -283,6 +306,7 @@ export function Workspace() {
                 selectedTestId={store.activeResultId}
                 freshness={active ? activeFreshness : "current"}
                 evidenceStale={evidenceStale}
+                diagnosisHidden={diagnosisHidden}
                 justificationOpen={justificationOpen}
                 onJustificationOpen={setJustificationOpen}
                 onRequestSubmit={requestSubmit}
@@ -296,6 +320,7 @@ export function Workspace() {
               node={selected}
               edge={selectedEdge}
               sample={sample}
+              diagnosisHidden={diagnosisHidden}
               onClose={() => { store.selectNode(null); store.selectEdge(null); }}
             />
           </div>
@@ -321,7 +346,7 @@ export function Workspace() {
             </div>
           )}
           <SectionFrame
-            title="Companion"
+            title={store.interviewLocked ? "Interviewer" : "Companion"}
             testId="assistant-panel"
             collapsed={Boolean(collapsed.assistant)}
             mobileVisible={mobilePane === "assistant"}

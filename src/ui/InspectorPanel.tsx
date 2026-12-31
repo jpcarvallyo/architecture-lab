@@ -5,16 +5,19 @@ import { catalogEntry } from "../domain/catalog";
 import type { ArchitectureEdge, ArchitectureNode, ComponentConfig } from "../domain/types";
 import type { NodeSample } from "../simulation/types";
 import { useLabStore } from "../store/lab-store";
+import { interviewSafeMetric } from "./phase3-presentation";
 
 export function InspectorPanel({
   node,
   edge,
   sample,
+  diagnosisHidden = false,
   onClose,
 }: {
   node: ArchitectureNode | null;
   edge: ArchitectureEdge | null;
   sample: NodeSample | undefined;
+  diagnosisHidden?: boolean;
   onClose: () => void;
 }) {
   const dispatch = useLabStore((state) => state.dispatch);
@@ -112,8 +115,21 @@ export function InspectorPanel({
           </div>
           {sample && (
             <div className="rounded border border-border p-2 text-xs">
-              <p className="font-medium">{sample.health}</p>
-              <p>{sample.detail}</p>
+              {diagnosisHidden ? (
+                <p>{interviewSafeMetric({
+                  componentType: node.type,
+                  replicas: node.config.replicas,
+                  health: sample.health,
+                  utilization: sample.utilization,
+                  throughput: sample.throughput,
+                  queueDepth: sample.queueDepth,
+                })}</p>
+              ) : (
+                <>
+                  <p className="font-medium">{sample.health}</p>
+                  <p>{sample.detail}</p>
+                </>
+              )}
             </div>
           )}
         </div>

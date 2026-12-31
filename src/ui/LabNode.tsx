@@ -1,5 +1,6 @@
 import { Handle, Position, useViewportStore, type Node, type NodeProps } from "@xyflow/react";
 import type { Health } from "../simulation/types";
+import { interviewSafeMetric } from "./phase3-presentation";
 import {
   blockStateMark,
   gaugeFill,
@@ -26,6 +27,7 @@ export interface LabNodeData extends Record<string, unknown> {
   queueDepth: number | null;
   mark?: "new" | "changed";
   stale?: boolean;
+  diagnosisHidden?: boolean;
 }
 
 export type LabFlowNode = Node<LabNodeData, "lab">;
@@ -56,14 +58,17 @@ const BLOCK_PATTERN: Record<ReturnType<typeof blockStateMark>["pattern"], string
 
 export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
   const band = useViewportStore((state) => zoomBand(state.transform[2]));
-  const metric = nodeMetric(data);
-  const tone = data.stale && nodeTone(data.health) === "load" ? "neutral" : nodeTone(data.health);
+  const metric = data.diagnosisHidden ? interviewSafeMetric(data) : nodeMetric(data);
+  const rawTone = nodeTone(data.health);
+  const tone = data.diagnosisHidden || (data.stale && rawTone === "load") ? "neutral" : rawTone;
   const queue = isQueueType(data.componentType);
   const metricClass = data.stale ? "text-ink-3" : tone === "neutral" ? "text-muted-foreground" : TONE_TEXT[tone];
   const replicas = replicaLabel(data.replicas);
   const stack = replicaStackCount(data.replicas);
-  const accessibleName = nodeAccessibleName(data.label, data.health, metric);
-  const mark = blockStateMark(data.health);
+  const accessibleName = data.diagnosisHidden
+    ? `${data.label}, ${metric}`
+    : nodeAccessibleName(data.label, data.health, metric);
+  const mark = data.diagnosisHidden ? { glyph: "·", pattern: "plain" as const } : blockStateMark(data.health);
   const selection = selected ? "outline outline-2 outline-offset-[3px] outline-foreground" : "";
 
   if (band === "block") {
@@ -109,7 +114,7 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
         </div>
         {band === "compact" && (
           <div className={`truncate text-[12px] leading-4 ${tone === "neutral" ? "text-muted-foreground" : TONE_TEXT[tone]}`} data-testid={`node-state-${data.label}`}>
-            {stateWords(data.health)}
+            {data.diagnosisHidden ? metric : stateWords(data.health)}
           </div>
         )}
         {band === "full" && (
