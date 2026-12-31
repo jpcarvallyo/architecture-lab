@@ -1,4 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
+import { PanelLeftClose } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 interface SectionFrameProps {
   title: string;
@@ -45,9 +47,20 @@ export function SectionFrame({
     >
       <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">
         <h2 className="text-sm font-semibold">{title}</h2>
-        <button type="button" className="text-xs text-muted-foreground hover:text-foreground" aria-expanded={true} onClick={onToggle}>
-          Collapse
-        </button>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger
+              type="button"
+              aria-label="Collapse"
+              aria-expanded={true}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={onToggle}
+            >
+              <PanelLeftClose className="size-4" aria-hidden />
+            </TooltipTrigger>
+            <TooltipContent>Collapse</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       </header>
       <div className={`min-h-0 flex-1 ${flush ? "overflow-hidden" : "overflow-auto p-3"}`}>{children}</div>
     </section>
