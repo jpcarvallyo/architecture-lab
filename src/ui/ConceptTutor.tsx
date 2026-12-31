@@ -6,11 +6,11 @@ import {
   conceptAnswerFor,
   matchConceptQuestion,
 } from "../learning/concept-tutor";
-import { MODEL_MISS, OFFLINE_MISS } from "../learning/lesson-tutor";
+import { MODEL_MISS, OFFLINE_MISS, lessonModelReply } from "../learning/lesson-tutor";
 import { useLabStore } from "../store/lab-store";
 import { LessonTutorPanel, type TutorTurn } from "./lesson/LessonTutorPanel";
 
-export function useConceptTutor(concept: Concept) {
+export function useConceptTutor(concept: Concept, builtInOnly = false) {
   const interviewLocked = useLabStore((state) => state.interviewLocked);
   const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
   const modelOptIn = useLabStore((state) => state.modelOptIn);
@@ -24,6 +24,7 @@ export function useConceptTutor(concept: Concept) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const seq = useRef(0);
   const wasOpen = useRef(false);
+  const requestEpoch = useRef(0);
 
   useEffect(() => {
     void modelCompanionAvailable().then(setModelAvailable);
@@ -32,9 +33,21 @@ export function useConceptTutor(concept: Concept) {
   if (interviewClosed && open) setOpen(false);
 
   useEffect(() => {
-    if (wasOpen.current && !open) buttonRef.current?.focus();
+    if (wasOpen.current && !open) {
+      buttonRef.current?.focus();
+      requestEpoch.current += 1;
+      setThinking(false);
+    }
     wasOpen.current = open;
   }, [open]);
+
+  useEffect(() => {
+    if (interviewClosed || !modelOptIn) requestEpoch.current += 1;
+  }, [interviewClosed, modelOptIn]);
+
+  useEffect(() => () => {
+    requestEpoch.current += 1;
+  }, []);
 
   useEffect(() => {
     if (!open || interviewClosed) return;
@@ -69,11 +82,12 @@ export function useConceptTutor(concept: Concept) {
       setDraft("");
       return;
     }
-    if (!(modelAvailable && modelOptIn)) {
+    if (builtInOnly || !(modelAvailable && modelOptIn)) {
       push(question, OFFLINE_MISS);
       setDraft("");
       return;
     }
+    const epoch = requestEpoch.current;
     setThinking(true);
     const history = turns.flatMap((turn) => [
       { role: "user" as const, text: turn.question },
@@ -98,6 +112,10 @@ export function useConceptTutor(concept: Concept) {
         interviewLocked: false,
       },
     }).then((reply) => {
+      if (epoch !== requestEpoch.current) {
+        setThinking(false);
+        return;
+      }
       const latest = useLabStore.getState();
       if (latest.interviewLocked && !latest.reviewUnlocked) {
         setThinking(false);
@@ -109,10 +127,23 @@ export function useConceptTutor(concept: Concept) {
         setThinking(false);
         return;
       }
-      push(question, reply.replace(/<[^>]+>/g, ""));
+      const conceptFacts = {
+        title: concept.title,
+        constraint: concept.constraint,
+        pattern: concept.pattern,
+        tradeoff: concept.tradeoff,
+        whenToUse: concept.whenToUse,
+        analogy: concept.analogy,
+        summary: concept.summary,
+      };
+      push(question, lessonModelReply(reply.replace(/<[^>]+>/g, ""), conceptFacts, conceptFacts));
       setDraft("");
       setThinking(false);
     }).catch(() => {
+      if (epoch !== requestEpoch.current) {
+        setThinking(false);
+        return;
+      }
       push(question, MODEL_MISS);
       setThinking(false);
     });
@@ -132,7 +163,7 @@ export function useConceptTutor(concept: Concept) {
         draft={draft}
         thinking={thinking}
         showButtons={false}
-        modelAvailable={modelAvailable}
+        modelAvailable={builtInOnly ? false : modelAvailable}
         modelOptIn={modelOptIn}
         onDraft={setDraft}
         onAsk={() => ask(draft)}

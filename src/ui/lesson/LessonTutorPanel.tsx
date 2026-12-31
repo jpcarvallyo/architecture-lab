@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { QueueSettings } from "../../learning/queue-model";
+import { previewTutorPatch, proposalIsLive } from "../../learning/tutor-proposal";
 
 export interface TutorTurn {
   id: string;
@@ -11,6 +12,8 @@ export interface TutorTurn {
   back?: string;
   show?: { label: string; settings: Partial<QueueSettings> };
   settingsKey: string;
+  generation?: number;
+  step?: "predict" | "watch" | "fix" | "explain" | "apply";
 }
 
 export interface TutorSuggestion {
@@ -21,6 +24,8 @@ export interface TutorSuggestion {
 export function LessonTutorPanel({
   onScreen,
   settingsKey,
+  generation,
+  settings,
   turns,
   suggestions,
   draft,
@@ -36,6 +41,8 @@ export function LessonTutorPanel({
 }: {
   onScreen: string;
   settingsKey: string;
+  generation?: number;
+  settings?: QueueSettings;
   turns: TutorTurn[];
   suggestions: TutorSuggestion[];
   draft: string;
@@ -46,7 +53,7 @@ export function LessonTutorPanel({
   onDraft: (value: string) => void;
   onAsk: () => void;
   onSuggest: (text: string) => void;
-  onShow?: (settings: Partial<QueueSettings>) => void;
+  onShow?: (settings: Partial<QueueSettings>, generation: number) => void;
   onModelOptIn?: (value: boolean) => void;
 }) {
   const logRef = useRef<HTMLDivElement>(null);
@@ -116,13 +123,14 @@ export function LessonTutorPanel({
               <TutorShowAction
                 turnId={turn.id}
                 label={turn.show.label}
-                stale={turn.settingsKey !== settingsKey}
+                stale={!proposalLive(turn, generation, settingsKey)}
                 pending={pendingShowId === turn.id}
+                preview={settings ? previewTutorPatch(settings, turn.show.settings) : []}
                 onAskTry={() => setPendingShowId(turn.id)}
                 onCancel={() => setPendingShowId(null)}
                 onConfirm={() => {
-                  if (turn.settingsKey !== settingsKey) return;
-                  onShow(turn.show!.settings);
+                  if (!proposalLive(turn, generation, settingsKey)) return;
+                  onShow(turn.show!.settings, turn.generation ?? 0);
                   setPendingShowId(null);
                 }}
               />
@@ -159,11 +167,19 @@ export function LessonTutorPanel({
   );
 }
 
+function proposalLive(turn: TutorTurn, generation: number | undefined, settingsKey: string): boolean {
+  if (typeof turn.generation === "number" && typeof generation === "number") {
+    return proposalIsLive(turn.generation, generation);
+  }
+  return turn.settingsKey === settingsKey;
+}
+
 function TutorShowAction({
   turnId,
   label,
   stale,
   pending,
+  preview,
   onAskTry,
   onCancel,
   onConfirm,
@@ -172,6 +188,7 @@ function TutorShowAction({
   label: string;
   stale: boolean;
   pending: boolean;
+  preview: string[];
   onAskTry: () => void;
   onCancel: () => void;
   onConfirm: () => void;
@@ -191,9 +208,14 @@ function TutorShowAction({
     );
   }
   return (
-    <div className="mt-1 flex flex-wrap gap-2">
-      <Button type="button" size="sm" data-testid="tutor-show-try" onClick={onConfirm}>Try</Button>
-      <Button type="button" variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
+    <div className="mt-1 space-y-2">
+      <ul className="text-sm text-muted-foreground" data-testid="tutor-show-preview">
+        {preview.map((line) => <li key={line}>{line}</li>)}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" data-testid="tutor-show-try" onClick={onConfirm}>Try</Button>
+        <Button type="button" variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
+      </div>
     </div>
   );
 }

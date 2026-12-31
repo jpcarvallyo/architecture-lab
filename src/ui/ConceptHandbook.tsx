@@ -13,6 +13,7 @@ export function ConceptHandbook({
   backLabel = "Concept library",
   lead,
   extraActions,
+  builtInTutorOnly = false,
 }: {
   concept: Concept;
   onBack: () => void;
@@ -20,9 +21,10 @@ export function ConceptHandbook({
   backLabel?: string;
   lead?: ReactNode;
   extraActions?: ReactNode;
+  builtInTutorOnly?: boolean;
 }) {
   const related = relatedConcepts(concept);
-  const tutor = useConceptTutor(concept);
+  const tutor = useConceptTutor(concept, builtInTutorOnly);
   const desktop = useMinWidth(1280);
   const showTutor = tutor.available && tutor.open;
 

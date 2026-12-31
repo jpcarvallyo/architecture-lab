@@ -50,7 +50,7 @@ const watchOpen = (screen: TutorScreen) => screen.step === "watch" && !screen.wa
 export const OFFLINE_MISS =
   "I can’t answer that one without a model connected. I can explain any of the questions below, using the numbers on your screen.";
 
-export const MODEL_MISS = "The model didn't answer. Try again, or pick a question below.";
+export { MODEL_MISS, lessonModelReply, modelReplyUsesOnlyFacts } from "./tutor-numbers";
 
 /** Jobs that left the queue across the minute. Capacity is a rate, not this total. */
 export function completedWork(run: QueueRun): number {
@@ -134,15 +134,18 @@ function why(settings: QueueSettings): TutorAnswer {
   if (settings.traffic === "burst") {
     const refused = refusedAttempts(run);
     const wait = formatWait(run.longestWait);
+    const discoveryNote = meetsGoal(settings) && !solution
+      ? " Meeting the wait goal is not the same as finding the lesson’s queue-limit or worker solution."
+      : "";
     if (limit !== null && refused === 0) {
       return {
-        text: `The rush lasts 10 seconds, then arrivals drop to ${QUIET_ARRIVALS}/s. This limit never filled, so the queue absorbed the burst. The longest wait is ${wait}, and the minute finished ${count(completed)} jobs. Capacity is ${capacity}/s; that is not the same as jobs completed.`,
+        text: `The rush lasts 10 seconds, then arrivals drop to ${QUIET_ARRIVALS}/s. This limit never filled, so the queue absorbed the burst. The longest wait is ${wait}, and the minute finished ${count(completed)} jobs. Capacity is ${capacity}/s; that is not the same as jobs completed.${discoveryNote}`,
         back: "What would a smaller limit do to the same burst?",
       };
     }
     if (limit !== null) {
       return {
-        text: `The rush lasts 10 seconds, then arrivals drop to ${QUIET_ARRIVALS}/s. The longest wait is ${wait}. Across the minute the workers finished ${count(completed)} jobs and turned away ${count(refused)} ${refusedNoun(settings)}. Capacity stayed ${capacity}/s the whole time.`,
+        text: `The rush lasts 10 seconds, then arrivals drop to ${QUIET_ARRIVALS}/s. The longest wait is ${wait}. Across the minute the workers finished ${count(completed)} jobs and turned away ${count(refused)} ${refusedNoun(settings)}. Capacity stayed ${capacity}/s the whole time.${discoveryNote}`,
         ...(meetsGoal(settings) ? { back: "Would a larger queue finish more of this burst, or only stretch the wait?" } : {}),
       };
     }
@@ -156,9 +159,12 @@ function why(settings: QueueSettings): TutorAnswer {
   }
 
   if (capacity >= ARRIVALS) {
+    const proposed = { ...settings, workers: 9, limit: null };
+    const proposedRun = runQueue(proposed);
+    const alreadyProposed = settings.workers === 9 && settings.limit === null;
     return {
-      text: `You fixed the cause this time. ${ARRIVALS} arrive and ${plural(workers)} can finish ${capacity}/s, so they finish ${count(finished)}/s and a queue never forms. Capacity is ${capacity}/s; completed work follows arrivals.`,
-      show: { label: "Show me 9 workers", settings: { workers: 9, limit: null } },
+      text: `You fixed the cause this time. ${ARRIVALS} arrive and ${plural(workers)} can finish ${capacity}/s, so they finish ${count(finished)}/s and a queue never forms. Capacity is ${capacity}/s; completed work follows arrivals.${alreadyProposed ? "" : ` Try would set 9 workers and no limit: longest wait ${formatWait(proposedRun.longestWait)}, ${count(completedWork(proposedRun))} jobs finished.`}`,
+      ...(alreadyProposed ? {} : { show: { label: "Show me 9 workers", settings: { workers: 9, limit: null } } }),
     };
   }
   if (limit === null) {
@@ -218,10 +224,11 @@ function bigger(settings: QueueSettings): TutorAnswer {
     const doneSmall = completedWork(small);
     const doneLarge = completedWork(large);
     const sameWork = Math.round(doneSmall) === Math.round(doneLarge);
+    const goalLine = `${formatWait(small.longestWait)} ${small.longestWait <= GOAL_SECONDS + 0.01 ? "meets" : "does not meet"} the ${GOAL_SECONDS} s goal, and ${formatWait(large.longestWait)} ${large.longestWait <= GOAL_SECONDS + 0.01 ? "meets" : "does not meet"} it.`;
     return {
       text: sameWork
-        ? `On this burst a limit of 240 finishes ${count(doneSmall)} jobs with a longest wait of ${formatWait(small.longestWait)}, and 960 finishes ${count(doneLarge)} with ${formatWait(large.longestWait)}. Compare those completed totals with capacity ${capacity}/s; they are different numbers.`
-        : `A larger queue can absorb a burst and complete more work. With limit 240 the minute finishes ${count(doneSmall)} jobs, refuses ${count(refusedAttempts(small))}, and the longest wait is ${formatWait(small.longestWait)}. With limit 960 it finishes ${count(doneLarge)}, refuses ${count(refusedAttempts(large))}, and the longest wait is ${formatWait(large.longestWait)}. Both waits can meet the ${GOAL_SECONDS} s goal. Capacity is still ${capacity}/s.`,
+        ? `On this burst a limit of 240 finishes ${count(doneSmall)} jobs with a longest wait of ${formatWait(small.longestWait)}, and 960 finishes ${count(doneLarge)} with ${formatWait(large.longestWait)}. ${goalLine} Compare those completed totals with capacity ${capacity}/s; they are different numbers.`
+        : `A larger queue can absorb a burst and complete more work. With limit 240 the minute finishes ${count(doneSmall)} jobs, refuses ${count(refusedAttempts(small))}, and the longest wait is ${formatWait(small.longestWait)}. With limit 960 it finishes ${count(doneLarge)}, refuses ${count(refusedAttempts(large))}, and the longest wait is ${formatWait(large.longestWait)}. ${goalLine} Capacity is still ${capacity}/s.`,
       ...(settings.limit === 960 ? {} : { show: { label: "Show me a limit of 960", settings: { limit: 960 } } }),
     };
   }
@@ -253,8 +260,8 @@ function retryAnswer(settings: QueueSettings): TutorAnswer {
   }
   if (settings.retry) return { text: "Nothing is being refused right now, so there is nothing to retry. Retries only matter once the queue turns jobs away." };
   return {
-    text: `If refused jobs come straight back, they arrive on top of new work. With retries off this minute finishes ${count(doneOff)} jobs and turns away ${count(refusedOff)} attempts. With retries on the same settings finish ${count(doneOn)} and turn away ${count(refusedOn)} attempts. Retries can complete previously refused work and also amplify refusals.`,
-    show: { label: "Show me with retries on", settings: { retry: true, limit: settings.limit ?? 240 } },
+      text: `If refused jobs come straight back, they arrive on top of new work. With retries off this minute finishes ${count(doneOff)} jobs and turns away ${count(refusedOff)} attempts. With retries on, the settings Try would apply finish ${count(doneOn)} and turn away ${count(refusedOn)} attempts. Retries can complete previously refused work and also amplify refusals.`,
+    show: { label: "Show me with retries on", settings: { retry: true, limit: settings.limit } },
   };
 }
 
@@ -270,6 +277,30 @@ function watchClimb(screen: TutorScreen): TutorAnswer {
   }
   const growth = ARRIVALS - run.capacity;
   return { text: `Every second ${ARRIVALS} join and ${run.capacity} leave, so the line grows by ${growth}. After a minute ${count(run.waiting[SECONDS]!)} are waiting, and a new job waits ${formatWait(run.longestWait)}.` };
+}
+
+const FIX_QUESTIONS: TutorQuestionId[] = ["why", "cost", "hint", "bigger", "retry"];
+
+/** Step permissions live here. A question that this step does not allow returns null. */
+export function dispatchAnswer(id: TutorQuestionId, screen: TutorScreen): TutorAnswer | null {
+  const offered = questionsFor(screen).some((question) => question.id === id);
+  const typedFix = screen.step === "fix" && FIX_QUESTIONS.includes(id);
+  if (!offered && !typedFix) return null;
+  return answerFor(id, screen);
+}
+
+function stepHidesResults(screen: TutorScreen): boolean {
+  if (screen.step === "predict" || screen.step === "explain") return true;
+  if (screen.step === "watch" && !screen.watchDone) return true;
+  if (screen.step === "apply" && !screen.pickedRight) return true;
+  return false;
+}
+
+/** Hide an earlier answer when the current step is not allowed to show that result. */
+export function historicalAnswer(turn: { step: LessonStep; answer: string }, screen: TutorScreen): string {
+  if (!stepHidesResults(screen)) return turn.answer;
+  if (turn.step === screen.step) return turn.answer;
+  return "That earlier answer is hidden because this step does not show that result.";
 }
 
 export function answerFor(id: TutorQuestionId, screen: TutorScreen): TutorAnswer {
@@ -312,12 +343,22 @@ export function matchQuestion(message: string, screen: TutorScreen): TutorQuesti
   return null;
 }
 
-/** Predict, unfinished Watch, Explain, and Apply before a correct pick stay deterministic. */
-export function tutorAllowsModel(screen: TutorScreen): boolean {
-  if (screen.step === "predict" || screen.step === "explain") return false;
-  if (screen.step === "watch" && !screen.watchDone) return false;
-  if (screen.step === "apply" && !screen.pickedRight) return false;
-  return true;
+/**
+ * Free-form model tutoring stays off. A number check cannot prove that a
+ * sentence uses those numbers correctly, so displayed lesson numbers stay
+ * application-owned and the offline tutor remains the lesson tutor.
+ */
+export function tutorAllowsModel(_screen: TutorScreen): boolean {
+  return false;
+}
+
+/** Render the validated facts the tutor is allowed to rely on. */
+export function renderValidatedFacts(screen: TutorScreen): string {
+  const facts = screenFacts(screen);
+  if (!("longestWait" in facts)) {
+    return `On screen: ${facts.onScreen}. Arrivals ${facts.arrivalsPerSecond}/s, capacity ${facts.finishedCapacityPerSecond}/s.`;
+  }
+  return `Validated result: longest wait ${facts.longestWait}, completed work ${facts.completedWork}, capacity ${facts.finishedCapacityPerSecond}/s.`;
 }
 
 function visibleSecond(screen: TutorScreen): number {

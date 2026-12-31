@@ -79,6 +79,89 @@ test("a show action goes stale after the settings change", async ({ page }) => {
   await expect(page.getByRole("button", { name: "960" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("returning to the earlier settings does not revive a stale show action", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "240" }).click();
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why did this work?" }).click();
+  await page.getByRole("button", { name: "960" }).click();
+  await page.getByRole("button", { name: "240" }).click();
+  await expect(page.getByText("Show me it breaking again is stale because the settings changed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show me it breaking again" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "240" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Try previews the setting the show action will change", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "240" }).click();
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why did this work?" }).click();
+  await page.getByRole("button", { name: "Show me it breaking again" }).click();
+  await expect(page.getByTestId("tutor-show-preview")).toContainText("limit 480");
+  await expect(page.getByRole("button", { name: "240" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the learner still earns a discovery, and a tutor Try does not remove it", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  for (let step = 0; step < 7; step += 1) await page.getByRole("button", { name: "More workers" }).click();
+  await expect(page.getByText("Found: add workers.")).toBeVisible();
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why did this work?" }).click();
+  await page.getByRole("button", { name: "Show me 9 workers" }).click();
+  await page.getByTestId("tutor-show-try").click();
+  await expect(page.getByText("Found: add workers.")).toBeVisible();
+  await page.getByTestId("lesson-settings-undo").click();
+  await expect(page.getByText("Found: add workers.")).toBeVisible();
+});
+
+test("the learner still earns a discovery by setting the limit", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "240" }).click();
+  await expect(page.getByText("Found: limit the queue.")).toBeVisible();
+});
+
+test("a tutor Try does not award a discovery the learner has not found", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why isn’t this fixed?" }).click();
+  await page.getByRole("button", { name: "Why not just make the queue bigger?" }).click();
+  await page.getByRole("button", { name: "Show me a limit of 960" }).click();
+  await expect(page.getByTestId("tutor-show-preview")).toContainText("limit 960");
+  await page.getByTestId("tutor-show-try").click();
+  await expect(page.getByRole("button", { name: "960" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Found: limit the queue.")).toHaveCount(0);
+  await page.getByRole("button", { name: "240" }).click();
+  await expect(page.getByText("Found: limit the queue.")).toBeVisible();
+});
+
+test("a Fix answer is hidden after the learner returns to Predict", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "960" }).click();
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why isn’t this fixed?" }).click();
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).toContainText("8 s");
+  await page.getByRole("button", { name: "Predict" }).click();
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).not.toContainText("8 s");
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).toContainText("hidden");
+});
+
+test("Fix sends no model request for an unknown question", async ({ page }) => {
+  const posts = companionPosts(page);
+  await openLesson(page);
+  await reachFix(page);
+  await openTutor(page);
+  await page.getByTestId("lesson-tutor-input").fill("who invented queues?");
+  await page.getByTestId("lesson-tutor-ask").click();
+  await expect(page.getByText("I can’t answer that one without a model connected.")).toBeVisible();
+  expect(posts).toEqual([]);
+});
+
 test("Predict built-in answers do not contain the result", async ({ page }) => {
   await openLesson(page);
   await openTutor(page);

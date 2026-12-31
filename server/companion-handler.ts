@@ -1,4 +1,5 @@
 import { INTERVIEW_SAFE_REPLY, interviewReplyLeaksSolution } from "../src/ai/interview-guard.ts";
+import { lessonModelReply } from "../src/learning/tutor-numbers.ts";
 import { lessonPrompt, lessonRequestBlocked, readLessonContext } from "./lesson-context.ts";
 
 const INTERVIEW_CAPABILITIES = [
@@ -255,6 +256,7 @@ export function createCompanionHandler(deps: HandlerDeps) {
     const clipped = reply.slice(0, deps.limits.maxOutputTokens * 4);
     deps.usage.finish(auth.principal.id, estimateTokens(clipped), deps.now());
     if (interview && interviewReplyLeaksSolution(clipped)) reply = INTERVIEW_SAFE_REPLY;
+    else if (lesson?.ok) reply = lessonModelReply(clipped, lesson.context.facts, lesson.context.concept);
     else reply = clipped;
     return { status: 200, body: { reply } };
   };

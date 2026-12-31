@@ -19,6 +19,6 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "vitest.config.ts", "server/**/*.ts", "api/**/*.ts", "src/ai/interview-guard.ts"],
+  "include": ["vite.config.ts", "vitest.config.ts", "server/**/*.ts", "api/**/*.ts", "src/ai/interview-guard.ts", "src/learning/tutor-numbers.ts"],
   "exclude": ["server/**/*.test.ts"]
 }

@@ -208,6 +208,29 @@ describe("companion handler", () => {
     expect(payload).not.toContain("You are a tutor sitting with the candidate's current architecture.");
   });
 
+  it("replaces a lesson reply whose number is not in the validated facts", async () => {
+    const { handler } = setup({ reply: "The longest wait is 99 s." });
+    const response = await handler(post({
+      message: "Why is the wait like this?",
+      context: {
+        kind: "lesson",
+        step: "fix",
+        facts: { arrivalsPerSecond: 400, finishedCapacityPerSecond: 120, longestWait: "2 s" },
+        concept: {
+          title: "Backpressure",
+          constraint: "Consumers have finite completion rates.",
+          pattern: "Bound queues.",
+          tradeoff: "Shedding disappoints refused requests.",
+          whenToUse: ["Use it when producers outrun consumers."],
+          analogy: "A kitchen ticket rail.",
+          summary: "Keep producers from outrunning consumers.",
+        },
+      },
+    }, allowed));
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ reply: "The model didn't answer. Try again, or pick a question below." });
+  });
+
   it("refuses a malformed lesson context and does not call the provider", async () => {
     const { handler, calls } = setup();
     const response = await handler(post({

@@ -3,7 +3,10 @@ import { LIMITS, START, formatWait, runQueue, solutionFor, type QueueSettings } 
 import {
   answerFor,
   completedWork,
+  dispatchAnswer,
+  historicalAnswer,
   matchQuestion,
+  modelReplyUsesOnlyFacts,
   questionsFor,
   refusedAttempts,
   screenFacts,
@@ -12,6 +15,8 @@ import {
   type LessonStep,
   type TutorScreen,
 } from "./lesson-tutor";
+import { applyTutorPatch, previewTutorPatch } from "./tutor-proposal";
+import { discoveryAfterChange } from "./tutor-discovery";
 
 const fix = (settings: Partial<QueueSettings> = {}): TutorScreen => ({ step: "fix", settings: { ...START, ...settings } });
 const burstNine = (limit: number | null): QueueSettings => ({ workers: 9, limit, traffic: "burst", retry: false });
@@ -171,10 +176,110 @@ describe("lesson tutor", () => {
     expect(tutorAllowsModel(screen)).toBe(false);
   });
 
-  it("does not send a model request from Explain or Apply before a correct pick", () => {
+  it("keeps free-form model tutoring off, including steps that previously allowed it", () => {
     expect(tutorAllowsModel({ step: "explain", settings: START })).toBe(false);
     expect(tutorAllowsModel({ step: "apply", settings: START, pickedRight: false })).toBe(false);
-    expect(tutorAllowsModel({ step: "apply", settings: START, pickedRight: true })).toBe(true);
-    expect(tutorAllowsModel(fix({ limit: 240 }))).toBe(true);
+    expect(tutorAllowsModel({ step: "apply", settings: START, pickedRight: true })).toBe(false);
+    expect(tutorAllowsModel(fix({ limit: 240 }))).toBe(false);
+    expect(tutorAllowsModel({ step: "watch", settings: START, watchDone: true })).toBe(false);
+  });
+
+  it("refuses a Fix answer when the dispatcher is on Predict", () => {
+    expect(dispatchAnswer("why", { step: "predict", settings: START })).toBeNull();
+    expect(dispatchAnswer("level", { step: "predict", settings: START })?.text).toContain("400 arriving");
+  });
+
+  it("hides a Fix answer after the learner returns to Predict", () => {
+    const fixAnswer = answerFor("why", fix({ limit: 960 })).text;
+    expect(fixAnswer).toContain("8 s");
+    expect(historicalAnswer({ step: "fix", answer: fixAnswer }, { step: "predict", settings: START })).not.toContain("8 s");
+  });
+
+  it("does not say a 2 s burst wait and an 8 s burst wait both meet the goal", () => {
+    const text = answerFor("bigger", fix({ traffic: "burst" })).text;
+    const small = runQueue({ ...START, traffic: "burst", limit: 240 });
+    const large = runQueue({ ...START, traffic: "burst", limit: 960 });
+    expect(formatWait(small.longestWait)).toBe("2 s");
+    expect(formatWait(large.longestWait)).toBe("8 s");
+    expect(text).toContain("2 s");
+    expect(text).toContain("8 s");
+    expect(text).not.toMatch(/Both waits can meet/);
+    expect(text).toMatch(/2 s meets/);
+    expect(text).toMatch(/8 s does not/);
+  });
+
+  it("says meeting the wait goal is not the lesson discovery when the solution is missing", () => {
+    const settings = { ...START, workers: 9, limit: 240, traffic: "burst" as const };
+    expect(solutionFor(settings)).toBeNull();
+    expect(runQueue(settings).longestWait).toBeLessThanOrEqual(2);
+    expect(answerFor("why", fix(settings)).text).toMatch(/not the same as finding/);
+  });
+
+  it("says fresh arrivals drop to 60/s after the burst", () => {
+    expect(answerFor("why", fix({ traffic: "burst", limit: 240 })).text).toContain("60/s");
+  });
+
+  it("calculates a Try proposal from the exact proposed settings", () => {
+    const answer = answerFor("retry", fix({ limit: null }));
+    expect(answer.show?.settings).toEqual({ retry: true, limit: null });
+    const proposed = runQueue({ ...START, retry: true, limit: null });
+    expect(answer.text).toContain(Math.round(completedWork(proposed)).toLocaleString("en-US"));
+  });
+
+  it("rejects a model reply whose number is not in the validated facts", () => {
+    const facts = screenFacts(fix({ limit: 240 }));
+    expect(modelReplyUsesOnlyFacts("The longest wait is 2 s.", facts)).toBe(true);
+    expect(modelReplyUsesOnlyFacts("The longest wait is 99 s.", facts)).toBe(false);
+  });
+});
+
+describe("tutor proposals and discovery", () => {
+  it("previews every changed setting and rejects an illegal patch", () => {
+    const current = { ...START, limit: 240 };
+    expect(previewTutorPatch(current, { limit: 480, retry: true })).toEqual([
+      "limit 480",
+      "retries on",
+    ]);
+    expect(applyTutorPatch(current, { workers: 99 })).toBeNull();
+    expect(applyTutorPatch(current, { limit: 480 })).toEqual({ ...current, limit: 480 });
+  });
+
+  it("does not award discovery for a tutor demonstration, Undo, or a trivial later edit", () => {
+    const assisted = new Set<"limit" | "workers">();
+    const demonstrated = discoveryAfterChange({
+      settings: { ...START, limit: 240 },
+      alreadyFound: { limit: false, workers: false },
+      assisted,
+      source: "tutor",
+    });
+    expect(demonstrated.award).toBeNull();
+    expect(demonstrated.assisted.has("limit")).toBe(true);
+
+    const undone = discoveryAfterChange({
+      settings: START,
+      alreadyFound: { limit: false, workers: false },
+      assisted: demonstrated.assisted,
+      source: "learner",
+    });
+    expect(undone.award).toBeNull();
+
+    const trivial = discoveryAfterChange({
+      settings: { ...START, limit: 240, retry: true },
+      alreadyFound: { limit: false, workers: false },
+      assisted: demonstrated.assisted,
+      source: "learner",
+    });
+    expect(trivial.award).toBeNull();
+  });
+
+  it("keeps a discovery the learner earned before the tutor demonstration", () => {
+    const kept = discoveryAfterChange({
+      settings: { ...START, limit: 240 },
+      alreadyFound: { limit: true, workers: false },
+      assisted: new Set(),
+      source: "tutor",
+    });
+    expect(kept.award).toBeNull();
+    expect(kept.assisted.has("limit")).toBe(false);
   });
 });
