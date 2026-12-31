@@ -125,6 +125,14 @@ function sessionMatches(
     && state.reviewUnlocked === origin.reviewUnlocked;
 }
 
+function restoredResultId(attempt: AttemptRecord): string | null {
+  if (attempt.activeResultId && attempt.results.some((result) => result.testId === attempt.activeResultId)) {
+    return attempt.activeResultId;
+  }
+  const publicResults = attempt.results.filter((result) => result.visibility === "public");
+  return publicResults.at(-1)?.testId ?? attempt.results.at(-1)?.testId ?? null;
+}
+
 function captureAttempt(state: LabState, abandonedAt: string | null = null): AttemptRecord | null {
   if (!state.attemptId || !state.scenarioId || !state.startedAt) return null;
   return {
@@ -138,6 +146,7 @@ function captureAttempt(state: LabState, abandonedAt: string | null = null): Att
     conversation: state.conversation,
     activity: state.activity,
     results: state.results,
+    activeResultId: state.activeResultId,
     justification: state.justification,
     report: state.report,
     userMutations: state.userMutations,
@@ -269,7 +278,7 @@ export const useLabStore = create<LabState>((set, get) => ({
         activity: fresh.activity ?? [],
         results: fresh.results,
         previousResults: [],
-        activeResultId: null,
+        activeResultId: restoredResultId(fresh),
         evidenceKeys: {},
         justification: fresh.justification ?? emptyJustification(),
         report: fresh.report,
@@ -360,7 +369,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       activity: open.activity ?? [],
       results: open.results,
       previousResults: [],
-      activeResultId: null,
+      activeResultId: restoredResultId(open),
       evidenceKeys: {},
       justification: open.justification ?? emptyJustification(),
       report: open.report,
@@ -477,7 +486,10 @@ export const useLabStore = create<LabState>((set, get) => ({
     set({ ...merged, evidenceKeys });
     void get().persist();
   },
-  selectResult: (testId) => set({ activeResultId: testId }),
+  selectResult: (testId) => {
+    set({ activeResultId: testId });
+    void get().persist();
+  },
   askAssistant: async (message) => {
     const state = get();
     const origin = {

@@ -114,6 +114,7 @@ describe("does this design make sense", () => {
       mode: "guided",
       results: [outcome],
     }).reply;
+    expect(reply.startsWith("Not met:")).toBe(true);
     expect(reply).toContain(requirement?.text ?? "missing-requirement");
     expect(reply.toLowerCase()).toMatch(/cause|because|bottleneck|missing|queue|worker/);
     expect((reply.match(/\?/g) ?? []).length).toBe(1);

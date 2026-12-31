@@ -25,7 +25,7 @@ import { getScenario } from "../scenarios/catalog";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
 const edgeTypes: EdgeTypes = { lab: LabEdge };
-const FIT_VIEW = { padding: 0.08, maxZoom: 1, minZoom: 0.2 } as const;
+const FIT_VIEW = { padding: "24px", maxZoom: 1, minZoom: 0.2 } as const;
 
 function pairError(sourceId: string | null | undefined, targetId: string | null | undefined): string | null {
   if (!sourceId || !targetId) return "Drop the connection on another component";
@@ -192,6 +192,7 @@ function CanvasInner() {
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           fitView
+          fitViewOptions={FIT_VIEW}
           minZoom={0.2}
           maxZoom={1.25}
           nodesConnectable

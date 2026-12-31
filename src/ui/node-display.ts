@@ -39,6 +39,14 @@ export function nodeNameFontPx(zoom: number, preferred: number): number {
   return Math.max(preferred, 11 / Math.max(zoom, 0.2));
 }
 
+export function nodeDetailFontPx(zoom: number, preferred: number): number {
+  return Math.max(preferred, 10 / Math.max(zoom, 0.2));
+}
+
+export function nodeDetailVisible(zoom: number, fontPx: number): boolean {
+  return fontPx * zoom >= 10 - 1e-6;
+}
+
 export function formatWaiting(queueDepth: number): string {
   return `${Math.round(queueDepth).toLocaleString("en-US")} waiting`;
 }

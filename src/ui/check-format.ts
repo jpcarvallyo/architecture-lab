@@ -37,22 +37,74 @@ const METRIC_UNITS: Record<string, string> = {
   recoverySec: "s",
 };
 
-function formatNumber(metric: string, value: number): string {
+type MetricOp = "<=" | ">=" | "=";
+
+interface ParsedMetric {
+  metric: string;
+  op: MetricOp;
+  value: number;
+}
+
+function trimNumber(value: number): string {
   if (!Number.isFinite(value)) return "Never";
-  if (PERCENT_METRICS.has(metric)) return `${Math.round(value * 100)}%`;
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+export function formatP95(ms: number): string {
+  if (!Number.isFinite(ms)) return "Never";
+  if (ms < 1000) return `${trimNumber(ms)} ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${trimNumber(seconds)} s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = Math.round((seconds - minutes * 60) * 10) / 10;
+  if (remainder === 0) return `${minutes} min`;
+  return `${minutes} min ${trimNumber(remainder)} s`;
+}
+
+function percentPlaces(value: number, peer: number | undefined, failedApart: boolean): number {
+  const pct = value * 100;
+  let places = Math.abs(pct - Math.round(pct)) < 1e-8 ? 0 : 1;
+  if (peer === undefined || !failedApart) return places;
+  const peerPct = peer * 100;
+  while (places < 6 && pct.toFixed(places) === peerPct.toFixed(places) && Math.abs(pct - peerPct) > 1e-9) {
+    places += 1;
+  }
+  return places;
+}
+
+function formatPercent(value: number, places: number): string {
+  const pct = value * 100;
+  if (places <= 0) return `${Math.round(pct)}%`;
+  return `${pct.toFixed(places).replace(/0+$/, "").replace(/\.$/, "")}%`;
+}
+
+function formatNumber(metric: string, value: number, peer?: number, failedApart = false): string {
+  if (!Number.isFinite(value)) return "Never";
+  if (PERCENT_METRICS.has(metric)) return formatPercent(value, percentPlaces(value, peer, failedApart));
+  if (metric === "p95Ms") return formatP95(value);
   const unit = METRIC_UNITS[metric] ?? "";
   return `${value}${unit}`;
 }
 
-function parseMetric(text: string): { metric: string; value: number } | null {
-  const match = text.match(/^([A-Za-z0-9]+) (?:<=|>=|=) (.+)$/);
+function parseMetric(text: string): ParsedMetric | null {
+  const match = text.match(/^([A-Za-z0-9]+) (<=|>=|=) (.+)$/);
   if (!match) return null;
   const metric = match[1]!;
   if (!METRIC_NAMES[metric]) return null;
-  const raw = match[2]!;
+  const op = match[2] as MetricOp;
+  const raw = match[3]!;
   const value = raw === "Infinity" ? Number.POSITIVE_INFINITY : Number(raw);
   if (!Number.isFinite(value) && value !== Number.POSITIVE_INFINITY) return null;
-  return { metric, value };
+  return { metric, op, value };
+}
+
+function pairedPlaces(actual: ParsedMetric, expected: ParsedMetric | null): { actual: string; expected: string } {
+  const failedApart = Boolean(expected && actual.value !== expected.value);
+  return {
+    actual: formatNumber(actual.metric, actual.value, expected?.value, failedApart),
+    expected: expected ? formatNumber(expected.metric, expected.value, actual.value, failedApart) : "",
+  };
 }
 
 function typeLabels(spec: string): string[] {
@@ -87,23 +139,35 @@ function architecturePhrase(check: CheckOutcome): { current: string; limit: stri
   };
 }
 
+function limitPhrase(op: MetricOp, formatted: string): string {
+  if (op === ">=") return `at least ${formatted}`;
+  if (op === "<=") return `at most ${formatted}`;
+  return formatted;
+}
+
 export function formatCheckValue(check: CheckOutcome): string {
   const parsed = parseMetric(check.actual);
-  if (parsed) return `${METRIC_NAMES[parsed.metric]} ${formatNumber(parsed.metric, parsed.value)}`;
-  return architecturePhrase(check).current;
+  if (!parsed) return architecturePhrase(check).current;
+  const expected = parseMetric(check.expected);
+  return pairedPlaces(parsed, expected).actual;
 }
 
 export function formatCheckLimit(check: CheckOutcome): string {
   const parsed = parseMetric(check.expected);
-  if (parsed) return formatNumber(parsed.metric, parsed.value);
-  return architecturePhrase(check).limit;
+  if (!parsed) return architecturePhrase(check).limit;
+  const actual = parseMetric(check.actual);
+  return limitPhrase(parsed.op, pairedPlaces(actual ?? parsed, parsed).expected || formatNumber(parsed.metric, parsed.value));
 }
 
 export function formatCheckSummary(check: CheckOutcome): string {
   const parsedActual = parseMetric(check.actual);
   const parsedExpected = parseMetric(check.expected);
   if (parsedActual && parsedExpected) {
-    return `${METRIC_NAMES[parsedActual.metric]} ${formatNumber(parsedActual.metric, parsedActual.value)}, limit ${formatNumber(parsedExpected.metric, parsedExpected.value)}`;
+    const formatted = pairedPlaces(parsedActual, parsedExpected);
+    const bound = parsedExpected.op === ">="
+      ? `needs at least ${formatted.expected}`
+      : `limit ${formatted.expected}`;
+    return `${METRIC_NAMES[parsedActual.metric]} ${formatted.actual}, ${bound}`;
   }
   return architecturePhrase(check).current;
 }

@@ -3,7 +3,23 @@ import { evaluateScenarioTest } from "../grading/evaluate";
 import { getScenario } from "../scenarios/catalog";
 import noBrowser from "../../docs/design/fixtures/monitoring-console-no-browser-ui.json";
 import type { Architecture } from "../domain/types";
-import { formatCheckLimit, formatCheckSummary, formatCheckValue } from "./check-format";
+import type { CheckOutcome } from "../grading/evaluate";
+import {
+  formatCheckLimit,
+  formatCheckSummary,
+  formatCheckValue,
+  formatP95,
+} from "./check-format";
+
+function metricCheck(partial: Pick<CheckOutcome, "actual" | "expected" | "passed">): CheckOutcome {
+  return {
+    label: "metric",
+    requirementId: "req",
+    originLabel: null,
+    consequence: "",
+    ...partial,
+  };
+}
 
 describe("check value formatter", () => {
   it("formats frontend metric checks without raw metric names", () => {
@@ -18,8 +34,66 @@ describe("check value formatter", () => {
     expect(mainThread && frames && react).toBeTruthy();
     expect(formatCheckSummary(mainThread!)).toBe("Main thread 180%, limit 90%");
     expect(formatCheckSummary(frames!)).toBe("Dropped frames 960, limit 40");
+    expect(formatCheckValue(mainThread!)).toBe("180%");
+    expect(formatCheckValue(frames!)).toBe("960");
     expect(formatCheckValue(react!)).toBe("React application missing");
     expect(formatCheckLimit(react!)).not.toMatch(/one of:|constraint missing|react-app/);
     expect(formatCheckValue(mainThread!)).not.toMatch(/mainThreadUtilization|constraint missing|one of:/);
+  });
+
+  it("reads >= as needs at least, and keeps limit for <=", () => {
+    const throughput = metricCheck({
+      actual: "throughput = 80",
+      expected: "throughput >= 90",
+      passed: false,
+    });
+    const errors = metricCheck({
+      actual: "errorRate = 0.04",
+      expected: "errorRate <= 0.03",
+      passed: false,
+    });
+    expect(formatCheckSummary(throughput)).toBe("Throughput 80/s, needs at least 90/s");
+    expect(formatCheckSummary(errors)).toBe("Error rate 4%, limit 3%");
+    expect(formatCheckLimit(throughput)).toBe("at least 90/s");
+    expect(formatCheckLimit(errors)).toBe("at most 3%");
+  });
+
+  it("shows one decimal when a percentage is not whole", () => {
+    const check = metricCheck({
+      actual: "errorRate = 0.032",
+      expected: "errorRate <= 0.03",
+      passed: false,
+    });
+    expect(formatCheckValue(check)).toBe("3.2%");
+    expect(formatCheckLimit(check)).toBe("at most 3%");
+    expect(formatCheckSummary(check)).toBe("Error rate 3.2%, limit 3%");
+  });
+
+  it("adds decimals when a failing percentage would otherwise look equal to its limit", () => {
+    const check = metricCheck({
+      actual: "errorRate = 0.0304",
+      expected: "errorRate <= 0.03",
+      passed: false,
+    });
+    expect(formatCheckValue(check)).not.toBe(formatCheckLimit(check).replace("at most ", ""));
+    expect(formatCheckValue(check)).toBe("3.04%");
+    expect(formatCheckSummary(check)).toBe("Error rate 3.04%, limit 3%");
+  });
+
+  it("shows p95 of 1,000 ms or more in seconds, and 60 s or more as minutes", () => {
+    expect(formatP95(57)).toBe("57 ms");
+    expect(formatP95(102.4)).toBe("102.4 ms");
+    expect(formatP95(1000)).toBe("1 s");
+    expect(formatP95(2500)).toBe("2.5 s");
+    expect(formatP95(60_000)).toBe("1 min");
+    expect(formatP95(105_000)).toBe("1 min 45 s");
+    const check = metricCheck({
+      actual: "p95Ms = 2500",
+      expected: "p95Ms <= 2500",
+      passed: false,
+    });
+    expect(formatCheckValue(check)).toBe("2.5 s");
+    expect(formatCheckLimit(check)).toBe("at most 2.5 s");
+    expect(formatCheckSummary(check)).toBe("p95 2.5 s, limit 2.5 s");
   });
 });

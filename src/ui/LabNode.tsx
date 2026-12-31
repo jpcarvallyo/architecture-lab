@@ -6,6 +6,7 @@ import {
   gaugeFill,
   isQueueType,
   nodeAccessibleName,
+  nodeDetailVisible,
   nodeMetric,
   nodeTone,
   queueSlots,
@@ -73,18 +74,20 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
     : nodeAccessibleName(data.label, data.health, metric);
   const mark = data.diagnosisHidden ? { glyph: "·", pattern: "plain" as const } : blockStateMark(data.health);
   const selection = selected ? "outline outline-2 outline-offset-[3px] outline-foreground" : "";
+  const detailSize = 12;
+  const showDetail = nodeDetailVisible(zoom, detailSize);
 
   if (band === "block") {
     return (
       <div
-        className={`lab-node relative flex min-h-[30px] w-[76px] flex-col items-center justify-center overflow-hidden rounded-[3px] px-1 py-0.5 ${tone === "neutral" ? "bg-line-strong text-foreground" : `${TONE_FILL[tone]} text-background`} ${selection}`}
+        className={`lab-node relative flex min-h-[30px] w-[76px] flex-col items-center justify-center rounded-[3px] px-1 py-0.5 ${tone === "neutral" ? "bg-line-strong text-foreground" : `${TONE_FILL[tone]} text-background`} ${selection}`}
         style={{ backgroundImage: BLOCK_PATTERN[mark.pattern] }}
         data-testid={`node-${data.label}`}
         aria-label={accessibleName}
         title={accessibleName}
       >
         <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
-        <span className="line-clamp-2 text-center font-medium leading-tight" style={{ fontSize: nameSize }}>
+        <span className="w-full text-center font-medium leading-tight break-words" style={{ fontSize: nameSize }}>
           {data.label}
         </span>
         <span className="font-mono text-[14px] leading-none" data-testid={`node-state-${data.label}`} aria-hidden>
@@ -110,23 +113,23 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
         />
       ))}
       <div
-        className={`lab-node relative flex flex-col gap-[5px] rounded-[5px] border bg-card px-3 pt-2.5 text-left ${band === "full" ? "h-[84px]" : "h-[60px]"} ${TONE_BORDER[tone]} ${data.family === "data" ? "border-b-4 border-double" : ""} ${selection}`}
+        className={`lab-node relative flex flex-col gap-[5px] rounded-[5px] border bg-card px-3 pt-2.5 pb-2 text-left ${band === "full" ? "min-h-[84px]" : "min-h-[60px]"} ${TONE_BORDER[tone]} ${data.family === "data" ? "border-b-4 border-double" : ""} ${selection}`}
         data-testid={`node-${data.label}`}
         aria-label={accessibleName}
       >
         <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
-        <div className="line-clamp-2 font-medium leading-[1.3] text-card-foreground" style={{ fontSize: nameSize }}>
+        <div className="w-full font-medium leading-[1.3] break-words text-card-foreground" style={{ fontSize: nameSize }}>
           {data.label}
         </div>
-        {band === "compact" && (data.diagnosisHidden || visibleStateWords(data.health)) && (
-          <div className={`line-clamp-2 text-[12px] leading-4 ${tone === "neutral" ? "text-muted-foreground" : TONE_TEXT[tone]}`} data-testid={`node-state-${data.label}`}>
+        {band === "compact" && showDetail && (data.diagnosisHidden || visibleStateWords(data.health)) && (
+          <div className={`text-[12px] leading-4 break-words ${tone === "neutral" ? "text-muted-foreground" : TONE_TEXT[tone]}`} data-testid={`node-state-${data.label}`}>
             {data.diagnosisHidden ? metric : visibleStateWords(data.health)}
           </div>
         )}
-        {band === "full" && (
+        {band === "full" && showDetail && (
           <>
             <div className={`flex items-baseline justify-between gap-2 font-mono text-[12px] tabular-nums ${metricClass}`}>
-              <span className="truncate">{metric}</span>
+              <span className="break-words">{metric}</span>
               <span className="flex shrink-0 items-baseline gap-1">
                 {data.mark && (
                   <span className="font-sans text-[10px] text-muted-foreground" data-testid={`node-mark-${data.label}`}>
@@ -140,6 +143,16 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
               {queue ? <QueueSlots depth={data.queueDepth} tone={tone} health={data.health} /> : <LoadGauge utilization={data.utilization} health={data.health} tone={tone} />}
             </span>
           </>
+        )}
+        {band === "full" && !showDetail && (data.mark || replicas) && (
+          <div className="flex items-baseline justify-end gap-1 font-mono text-[12px] tabular-nums">
+            {data.mark && nodeDetailVisible(zoom, 10) && (
+              <span className="font-sans text-[10px] text-muted-foreground" data-testid={`node-mark-${data.label}`}>
+                {data.mark === "new" ? "New" : "Changed"}
+              </span>
+            )}
+            {replicas && <span className="text-foreground">{replicas}</span>}
+          </div>
         )}
         <Handle type="source" position={Position.Right} data-testid={`handle-source-${data.label}`} />
       </div>

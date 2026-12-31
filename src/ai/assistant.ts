@@ -247,7 +247,7 @@ function designSenseReply(scenario: Scenario | null, results: TestOutcome[], rev
     return `${latest.name} met the public checks. Which requirement should this design satisfy next?`;
   }
   const unmet = failedRequirements.length > 0 ? failedRequirements.join(" ") : "A public requirement is not met.";
-  return `${unmet} Main cause: ${described.body} Which requirement should this placement satisfy?`;
+  return `Not met: ${unmet} Main cause: ${described.body} Which requirement should this placement satisfy?`;
 }
 
 function tutorReply(

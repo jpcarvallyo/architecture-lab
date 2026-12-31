@@ -143,7 +143,7 @@ describe("requirement verdicts", () => {
       results: [peak],
       freshnessByTest: { "dp-peak": "current" },
     });
-    expect(failed.text.startsWith("Not met.")).toBe(true);
+    expect(failed.text.startsWith("Not met in Peak load.")).toBe(true);
     expect(failed.text).not.toMatch(/p95Ms|constraint missing|one of:/);
     expect(failed.tone).toBe("fail");
 

@@ -3,7 +3,7 @@ import type { Architecture } from "./types";
 
 export const CLEANUP_ORIGIN = { x: 48, y: 48 };
 export const CLEANUP_COLUMN = 200;
-export const CLEANUP_ROW = 128;
+export const CLEANUP_ROW = 176;
 
 function ranksFor(architecture: Architecture): Map<string, number> {
   const ranks = new Map(architecture.nodes.map((node) => [node.id, 0]));

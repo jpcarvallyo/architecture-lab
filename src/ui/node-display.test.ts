@@ -5,6 +5,8 @@ import {
   formatObservedRate,
   gaugeFill,
   nodeAccessibleName,
+  nodeDetailFontPx,
+  nodeDetailVisible,
   nodeMetric,
   nodeTone,
   queueSlots,
@@ -104,6 +106,13 @@ describe("node display", () => {
     expect(edgeCaptions("upload", "trust")).toEqual({ customLabel: "upload", boundaryName: "trust" });
     expect(edgeCaptions("upload", "none")).toEqual({ customLabel: "upload", boundaryName: null });
     expect(edgeCaptions("", "tenant")).toEqual({ customLabel: null, boundaryName: "tenant" });
+  });
+
+  it("keeps status text at least 10px on screen or hides it", () => {
+    expect(nodeDetailFontPx(1, 12) * 1).toBeGreaterThanOrEqual(10);
+    expect(nodeDetailFontPx(0.75, 12) * 0.75).toBeGreaterThanOrEqual(10);
+    expect(nodeDetailVisible(0.75, 12)).toBe(false);
+    expect(nodeDetailVisible(1, 12)).toBe(true);
   });
 
   it("marks reduced-zoom health without relying on color", () => {

@@ -1,7 +1,7 @@
 import type { Architecture } from "../domain/types";
 import { evaluateScenarioTest, type CheckOutcome, type TestOutcome } from "../grading/evaluate";
 import type { Scenario, ScenarioTest } from "../scenarios/types";
-import { formatCheckBrief, formatCheckSummary } from "./check-format";
+import { formatCheckBrief, formatCheckSummary, formatP95 } from "./check-format";
 
 export type EvidenceFreshness = "current" | "stale";
 export type ProgressStep = "Understand" | "Build" | "Test" | "Explain";
@@ -102,7 +102,7 @@ export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDi
   if (hideDiagnosis) {
     const failed = outcome.checks.filter((check) => !check.passed);
     if (failed.length === 0) {
-      return { heading, body: `Observed throughput ${outcome.simulation.throughput}/s, p95 ${outcome.simulation.p95Ms} ms.` };
+      return { heading, body: `Observed throughput ${outcome.simulation.throughput}/s, p95 ${formatP95(outcome.simulation.p95Ms)}.` };
     }
     return {
       heading,
@@ -113,7 +113,7 @@ export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDi
     const arrival = scenario.publicTests.find((test) => test.id === outcome.testId)?.workload.arrivalRps ?? scenario.baseWorkload.arrivalRps;
     return {
       heading,
-      body: `Observed throughput ${outcome.simulation.throughput}/s, p95 ${outcome.simulation.p95Ms} ms, against an arrival rate of ${arrival}/s.`,
+      body: `Observed throughput ${outcome.simulation.throughput}/s, p95 ${formatP95(outcome.simulation.p95Ms)}, against an arrival rate of ${arrival}/s.`,
     };
   }
 
@@ -170,7 +170,8 @@ export function requirementVerdict(input: {
   let testId: string | null = covering[0]?.id ?? null;
   if (failing[0]) {
     const brief = formatCheckBrief(failing[0].check);
-    text = brief.endsWith(".") ? `Not met. ${brief}` : `Not met. ${brief}`;
+    const named = `Not met in ${failing[0].result.name}.`;
+    text = brief.endsWith(".") ? `${named} ${brief}` : `${named} ${brief}`;
     tone = "fail";
     testId = failing[0].result.testId;
   } else if (ran.length < covering.length) {
