@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  blockStateMark,
+  edgeCaptions,
   formatObservedRate,
   gaugeFill,
   nodeAccessibleName,
@@ -65,6 +67,18 @@ describe("node display", () => {
     expect(queueSlots(0)).toBe(0);
   });
 
+  it("does not invent a saturated rate when throughput is missing", () => {
+    expect(nodeMetric({
+      componentType: "worker",
+      replicas: 2,
+      health: "saturated",
+      utilization: 1.4,
+      throughput: null,
+      queueDepth: 40,
+    })).toBe("unavailable");
+    expect(nodeAccessibleName("Document worker", "saturated", "unavailable")).toBe("Document worker, over capacity, unavailable");
+  });
+
   it("describes down nodes and replica marks", () => {
     expect(nodeMetric({
       componentType: "worker",
@@ -80,5 +94,19 @@ describe("node display", () => {
     expect(gaugeFill(0.91)).toBeCloseTo(0.455);
     expect(gaugeFill(3)).toBe(1);
     expect(nodeAccessibleName("Document worker", "saturated", "500/s")).toBe("Document worker, over capacity, 500/s");
+  });
+
+  it("keeps the boundary name when a custom edge label is also present", () => {
+    expect(edgeCaptions("upload", "trust")).toEqual({ customLabel: "upload", boundaryName: "trust" });
+    expect(edgeCaptions("upload", "none")).toEqual({ customLabel: "upload", boundaryName: null });
+    expect(edgeCaptions("", "tenant")).toEqual({ customLabel: null, boundaryName: "tenant" });
+  });
+
+  it("marks reduced-zoom health without relying on color", () => {
+    expect(blockStateMark("idle")).toEqual({ glyph: "–", pattern: "plain" });
+    expect(blockStateMark("healthy")).toEqual({ glyph: "·", pattern: "plain" });
+    expect(blockStateMark("warn")).toEqual({ glyph: "!", pattern: "plain" });
+    expect(blockStateMark("saturated")).toEqual({ glyph: "▲", pattern: "hatch" });
+    expect(blockStateMark("unavailable")).toEqual({ glyph: "×", pattern: "cross" });
   });
 });

@@ -95,3 +95,12 @@ html, body, #root {
   stroke: var(--foreground);
   stroke-width: 2;
 }
+
+.react-flow__node:focus {
+  outline: none;
+}
+
+.react-flow__node:focus-visible .lab-node {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}

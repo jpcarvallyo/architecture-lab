@@ -17,7 +17,8 @@ import { useLabStore } from "../store/lab-store";
 import { AddComponentDialog } from "./AddComponentDialog";
 import { ConnectionPickWhip } from "./ConnectionPickWhip";
 import { LabEdge, type LabFlowEdge } from "./LabEdge";
-import { LabNode, type LabFlowNode } from "./LabNode";
+import { LabNode, type LabFlowNode, type LabNodeData } from "./LabNode";
+import { nodeAccessibleName, nodeMetric } from "./node-display";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
 const edgeTypes: EdgeTypes = { lab: LabEdge };
@@ -81,22 +82,24 @@ function CanvasInner() {
       architecture.nodes.map((node) => {
         const sample = active?.simulation.nodes.find((item) => item.nodeId === node.id);
         const mark = latest?.newNodeIds.includes(node.id) ? "new" : latest?.changedNodeIds.includes(node.id) ? "changed" : undefined;
+        const data: LabNodeData = {
+          label: node.label,
+          componentType: node.type,
+          family: catalogEntry(node.type).family,
+          replicas: node.config.replicas,
+          health: sample?.health ?? "idle",
+          utilization: sample?.utilization ?? null,
+          throughput: sample?.throughput ?? null,
+          queueDepth: sample?.queueDepth ?? null,
+          mark,
+        };
         return {
           id: node.id,
           type: "lab",
           position: node.position,
           selected: node.id === selectedNodeId,
-          data: {
-            label: node.label,
-            componentType: node.type,
-            family: catalogEntry(node.type).family,
-            replicas: node.config.replicas,
-            health: sample?.health ?? "idle",
-            utilization: sample?.utilization ?? null,
-            throughput: sample?.throughput ?? null,
-            queueDepth: sample?.queueDepth ?? null,
-            mark,
-          },
+          ariaLabel: nodeAccessibleName(data.label, data.health, nodeMetric(data)),
+          data,
         };
       }),
     [architecture.nodes, active, selectedNodeId, latest],

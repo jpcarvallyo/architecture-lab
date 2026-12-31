@@ -75,10 +75,29 @@ export function nodeMetric(input: NodeMetricInput): string {
   if (input.health === "idle" || input.utilization === null) {
     return `${input.replicas} ${input.replicas === 1 ? "replica" : "replicas"}`;
   }
-  if (input.health === "saturated") return formatObservedRate(input.throughput ?? 0);
+  if (input.health === "saturated") {
+    if (input.throughput === null) return "unavailable";
+    return formatObservedRate(input.throughput);
+  }
   return `${Math.round(input.utilization * 100)}% load`;
 }
 
 export function nodeAccessibleName(label: string, health: NodeHealth, metric: string): string {
   return `${label}, ${stateWords(health)}, ${metric}`;
+}
+
+export type BlockPattern = "plain" | "hatch" | "cross";
+
+export function blockStateMark(health: NodeHealth): { glyph: string; pattern: BlockPattern } {
+  if (health === "idle") return { glyph: "–", pattern: "plain" };
+  if (health === "healthy") return { glyph: "·", pattern: "plain" };
+  if (health === "warn") return { glyph: "!", pattern: "plain" };
+  if (health === "saturated") return { glyph: "▲", pattern: "hatch" };
+  return { glyph: "×", pattern: "cross" };
+}
+
+export function edgeCaptions(label: unknown, boundary: string | null | undefined): { customLabel: string | null; boundaryName: string | null } {
+  const customLabel = typeof label === "string" && label.trim() !== "" ? label : null;
+  const boundaryName = boundary && boundary !== "none" ? boundary : null;
+  return { customLabel, boundaryName };
 }

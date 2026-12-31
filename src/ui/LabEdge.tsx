@@ -1,4 +1,5 @@
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type Edge, type EdgeProps } from "@xyflow/react";
+import { edgeCaptions } from "./node-display";
 
 export interface LabEdgeData extends Record<string, unknown> {
   kind: "sync" | "async";
@@ -27,8 +28,8 @@ export function LabEdge({
     targetY,
     targetPosition,
   });
-  const boundary = data?.boundary && data.boundary !== "none" ? data.boundary : null;
-  const caption = typeof label === "string" && label ? label : boundary;
+  const { customLabel, boundaryName } = edgeCaptions(label, data?.boundary);
+  const captions = [customLabel, boundaryName].filter((caption): caption is string => caption !== null);
 
   return (
     <>
@@ -42,7 +43,7 @@ export function LabEdge({
           strokeDasharray: data?.kind === "async" ? "5 4" : undefined,
         }}
       />
-      {boundary && (
+      {boundaryName && (
         <line
           x1={labelX}
           y1={labelY - 10}
@@ -52,13 +53,15 @@ export function LabEdge({
           strokeWidth={2}
         />
       )}
-      {caption && (
+      {captions.length > 0 && (
         <EdgeLabelRenderer>
           <div
-            className="nodrag nopan pointer-events-none absolute text-[12px] text-muted-foreground"
+            className="nodrag nopan pointer-events-none absolute flex flex-col items-center text-[12px] leading-4 text-muted-foreground"
             style={{ transform: `translate(-50%, -100%) translate(${labelX}px, ${labelY - 12}px)` }}
+            data-testid={`edge-caption-${id}`}
           >
-            {caption}
+            {customLabel && <span data-testid={`edge-custom-label-${id}`}>{customLabel}</span>}
+            {boundaryName && <span data-testid={`edge-boundary-name-${id}`}>{boundaryName}</span>}
           </div>
         </EdgeLabelRenderer>
       )}
