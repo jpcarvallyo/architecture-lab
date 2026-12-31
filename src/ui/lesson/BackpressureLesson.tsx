@@ -6,6 +6,15 @@ import { TRACK_LABEL, conceptById } from "../../concepts/library";
 import { BACKPRESSURE } from "../../learning/backpressure-lesson";
 import { hasGuess, shapeGuess, type GuessShape } from "../../learning/guess";
 import { fixChartMax } from "../../learning/lab-display";
+import {
+  OFFLINE_MISS,
+  answerFor,
+  describeScreen,
+  matchQuestion,
+  questionsFor,
+  stampFor,
+  type TutorScreen,
+} from "../../learning/lesson-tutor";
 import { loadProgress, saveProgress } from "../../learning/learning-db";
 import {
   emptyProgress,
@@ -29,6 +38,7 @@ import {
 import { useLabStore } from "../../store/lab-store";
 import { ConceptHandbook } from "../ConceptHandbook";
 import { LessonShell } from "./LessonShell";
+import { LessonTutorPanel, type TutorTurn } from "./LessonTutorPanel";
 import { PREDICT_MAX_WAIT } from "./WaitChart";
 import { QueueLab } from "./QueueLab";
 import { endingReviewSentence, watchDoneCopy } from "./lesson-copy";
@@ -73,9 +83,15 @@ export function BackpressureLesson({
   const [checked, setChecked] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [lockedNotice, setLockedNotice] = useState(false);
+  const [tutorOpen, setTutorOpen] = useState(false);
+  const [tutorTurns, setTutorTurns] = useState<TutorTurn[]>([]);
+  const [tutorDraft, setTutorDraft] = useState("");
+  const tutorButtonRef = useRef<HTMLButtonElement>(null);
+  const tutorSeq = useRef(0);
   const progressRef = useRef(progress);
   const explanationTimer = useRef<number>(0);
   const loadedRef = useRef(false);
+  const interviewClosed = interviewLocked && !reviewUnlocked;
 
   useEffect(() => {
     let cancelled = false;
@@ -97,6 +113,8 @@ export function BackpressureLesson({
       cancelled = true;
     };
   }, []);
+
+  if (interviewClosed && tutorOpen) setTutorOpen(false);
 
   const persist = (next: LessonProgress) => {
     progressRef.current = next;
@@ -211,6 +229,42 @@ export function BackpressureLesson({
   const shownPlayhead = watchFinished ? 60 : playhead;
   const second = step === "watch" ? Math.floor(shownPlayhead) : step === "fix" ? 60 : 0;
   const labRun = step === "predict" ? { ...startRun, waiting: startRun.waiting.map(() => 0), waits: startRun.waits.map(() => 0), longestWait: 0 } : liveRun;
+  const tutorScreen: TutorScreen = {
+    step,
+    settings: step === "fix" ? settings : START,
+    pickedRight: BACKPRESSURE.apply.options.some((option, index) => option.correct && picked.includes(index)),
+    playhead: shownPlayhead,
+    watchDone: watchFinished,
+  };
+  const tutorOnScreen = describeScreen(tutorScreen);
+  const tutorSettingsKey = stampFor(tutorScreen);
+
+  const pushTutorTurn = (question: string, screen: TutorScreen, answer: ReturnType<typeof answerFor>) => {
+    tutorSeq.current += 1;
+    setTutorTurns((current) => [...current, {
+      id: `tutor-${tutorSeq.current}`,
+      question,
+      stamp: stampFor(screen),
+      answer: answer.text,
+      back: answer.back,
+      show: screen.step === "fix" ? answer.show : undefined,
+      settingsKey: stampFor(screen),
+    }]);
+  };
+
+  const askTutor = (raw: string) => {
+    const question = raw.trim();
+    if (!question || interviewClosed) return;
+    const matched = matchQuestion(question, tutorScreen);
+    if (matched) {
+      const asked = questionsFor(tutorScreen).find((item) => item.id === matched)?.text ?? question;
+      pushTutorTurn(asked, tutorScreen, answerFor(matched, tutorScreen));
+      setTutorDraft("");
+      return;
+    }
+    pushTutorTurn(question, tutorScreen, { text: OFFLINE_MISS });
+    setTutorDraft("");
+  };
 
   return (
     <LessonShell
@@ -222,6 +276,24 @@ export function BackpressureLesson({
       onStep={goTo}
       onReference={() => (onReference ? onReference() : setLocalReference(true))}
       onBack={onBack}
+      tutorOpen={tutorOpen && !interviewClosed}
+      onTutorToggle={interviewClosed ? undefined : () => setTutorOpen((open) => !open)}
+      tutorButtonRef={tutorButtonRef}
+      tutor={interviewClosed ? undefined : (
+        <LessonTutorPanel
+          onScreen={tutorOnScreen}
+          settingsKey={tutorSettingsKey}
+          turns={tutorTurns}
+          suggestions={questionsFor(tutorScreen)}
+          draft={tutorDraft}
+          thinking={false}
+          showButtons={step === "fix"}
+          onDraft={setTutorDraft}
+          onAsk={() => askTutor(tutorDraft)}
+          onSuggest={(text) => askTutor(text)}
+          onShow={(partial) => changeSettings({ ...settings, ...partial })}
+        />
+      )}
       instructions={(
         <Instructions
           step={step}
