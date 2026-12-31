@@ -258,9 +258,23 @@ export function publicTestsReady(input: {
   });
 }
 
-export function selectedOutcome(results: TestOutcome[], activeResultId: string | null): TestOutcome | undefined {
-  if (!activeResultId) return results.at(-1);
-  return results.find((result) => result.testId === activeResultId);
+export function selectedOutcome(
+  results: TestOutcome[],
+  activeResultId: string | null,
+  permittedIds?: readonly string[],
+): TestOutcome | undefined {
+  const pool = permittedIds ? results.filter((result) => permittedIds.includes(result.testId)) : results;
+  if (!activeResultId) return pool.at(-1);
+  if (permittedIds && !permittedIds.includes(activeResultId)) return undefined;
+  return pool.find((result) => result.testId === activeResultId);
+}
+
+export function permittedEvidenceIds(scenario: Scenario | null | undefined, reportPresent: boolean): string[] | undefined {
+  if (!scenario) return undefined;
+  return [
+    ...scenario.publicTests.map((test) => test.id),
+    ...(reportPresent ? scenario.hiddenTests.map((test) => test.id) : []),
+  ];
 }
 
 export function restoreActiveResultId(input: {
@@ -270,21 +284,30 @@ export function restoreActiveResultId(input: {
   hiddenTestIds: string[];
   reportPresent: boolean;
 }): string | null {
+  const scenarioKnown = input.publicTestIds.length > 0 || input.hiddenTestIds.length > 0;
   const permitted = new Set([
     ...input.publicTestIds,
     ...(input.reportPresent ? input.hiddenTestIds : []),
   ]);
   if (input.savedId && permitted.has(input.savedId)) return input.savedId;
   if (
-    input.savedId
+    !scenarioKnown
+    && input.savedId
     && input.results.some((result) => (
       result.testId === input.savedId && (result.visibility === "public" || input.reportPresent)
     ))
   ) {
     return input.savedId;
   }
-  const publicResults = input.results.filter((result) => result.visibility === "public");
-  return publicResults.at(-1)?.testId ?? (input.reportPresent ? input.results.at(-1)?.testId ?? null : null);
+  const publicResults = input.results.filter((result) => (
+    result.visibility === "public" && (!scenarioKnown || input.publicTestIds.includes(result.testId))
+  ));
+  if (publicResults.length > 0) return publicResults.at(-1)?.testId ?? null;
+  if (!input.reportPresent) return null;
+  const hiddenResults = input.results.filter((result) => (
+    result.visibility === "hidden" && (!scenarioKnown || input.hiddenTestIds.includes(result.testId))
+  ));
+  return hiddenResults.at(-1)?.testId ?? null;
 }
 
 export function chartSeries(

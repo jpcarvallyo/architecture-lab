@@ -23,7 +23,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
 import { interviewClock, interviewDiagnosisHidden, visibleOutcome } from "./phase3-presentation";
 import { StaleSubmitDialog } from "./StaleSubmitDialog";
-import { freshnessFor, progressStep, publicTestsReady, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
+import { freshnessFor, permittedEvidenceIds, progressStep, publicTestsReady, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
 
 type MobilePane = "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
 
@@ -108,7 +108,7 @@ export function Workspace() {
     scenario: scenario ?? null,
     selectedLabel: selected?.label ?? null,
   });
-  const active = visibleOutcome(selectedOutcome(store.results, store.activeResultId), Boolean(store.report));
+  const active = visibleOutcome(selectedOutcome(store.results, store.activeResultId, permittedEvidenceIds(scenario, Boolean(store.report))), Boolean(store.report));
   const previous = store.previousResults.find((result) => result.testId === active?.testId);
   const diagnosisHidden = interviewDiagnosisHidden(store.interviewLocked, store.reviewUnlocked);
   const [nowMs, setNowMs] = useState(() => Date.now());
