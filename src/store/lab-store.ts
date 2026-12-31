@@ -267,6 +267,8 @@ export const useLabStore = create<LabState>((set, get) => ({
         conversation: fresh.conversation,
         activity: fresh.activity ?? [],
         results: fresh.results,
+        previousResults: [],
+        activeResultId: null,
         evidenceKeys: {},
         justification: fresh.justification ?? emptyJustification(),
         report: fresh.report,
@@ -296,6 +298,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       activity: [],
       results: [],
       previousResults: [],
+      activeResultId: null,
       evidenceKeys: {},
       justification: emptyJustification(),
       report: null,
@@ -325,6 +328,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       activity: [],
       results: [],
       previousResults: [],
+      activeResultId: null,
       evidenceKeys: {},
       report: null,
       attemptId: createId("attempt"),
@@ -354,6 +358,8 @@ export const useLabStore = create<LabState>((set, get) => ({
       conversation: open.conversation,
       activity: open.activity ?? [],
       results: open.results,
+      previousResults: [],
+      activeResultId: null,
       evidenceKeys: {},
       justification: open.justification ?? emptyJustification(),
       report: open.report,
@@ -387,6 +393,8 @@ export const useLabStore = create<LabState>((set, get) => ({
       past: [],
       future: [],
       report: null,
+      previousResults: [],
+      activeResultId: null,
       evidenceKeys: {},
       userMutations: 0,
       assistantMutations: 0,
@@ -449,7 +457,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     set({
       previousResults: get().results,
       results: [...get().results.filter((result) => result.testId !== testId), outcome],
-      evidenceKeys: { ...get().evidenceKeys, [testId]: evidenceIdentity(get().architecture, testId, get().seed) },
+      evidenceKeys: { ...get().evidenceKeys, [testId]: evidenceIdentity(get().architecture, testId, get().seed, scenario.id) },
       activeResultId: outcome.testId,
     });
     void get().persist();
@@ -463,7 +471,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     const merged = mergePublicRun(get().results, fresh);
     const evidenceKeys = { ...get().evidenceKeys };
     for (const test of scenario.publicTests) {
-      evidenceKeys[test.id] = evidenceIdentity(architecture, test.id, seed);
+      evidenceKeys[test.id] = evidenceIdentity(architecture, test.id, seed, scenario.id);
     }
     set({ ...merged, evidenceKeys });
     void get().persist();

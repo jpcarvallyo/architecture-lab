@@ -20,7 +20,7 @@ import { InspectorPanel } from "./InspectorPanel";
 import { LabEdge, type LabFlowEdge } from "./LabEdge";
 import { LabNode, type LabFlowNode, type LabNodeData } from "./LabNode";
 import { nodeAccessibleName, nodeMetric } from "./node-display";
-import { evidenceFreshness, evidenceIdentity } from "./workspace-evidence";
+import { evidenceFreshness, evidenceIdentity, selectedOutcome } from "./workspace-evidence";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
 const edgeTypes: EdgeTypes = { lab: LabEdge };
@@ -55,6 +55,7 @@ function CanvasInner() {
   const activeResultId = useLabStore((state) => state.activeResultId);
   const evidenceKeys = useLabStore((state) => state.evidenceKeys);
   const seed = useLabStore((state) => state.seed);
+  const scenarioId = useLabStore((state) => state.scenarioId);
   const selectedNodeId = useLabStore((state) => state.selectedNodeId);
   const selectedEdgeId = useLabStore((state) => state.selectedEdgeId);
   const connectFromId = useLabStore((state) => state.connectFromId);
@@ -97,8 +98,8 @@ function CanvasInner() {
     };
   }, [fit]);
 
-  const active = results.find((result) => result.testId === activeResultId) ?? results.at(-1);
-  const stale = Boolean(active && evidenceFreshness(evidenceKeys[active.testId], evidenceIdentity(architecture, active.testId, seed)) !== "current");
+  const active = selectedOutcome(results, activeResultId);
+  const stale = Boolean(active && evidenceFreshness(evidenceKeys[active.testId], evidenceIdentity(architecture, active.testId, seed, scenarioId ?? "")) !== "current");
   const latest = activity.at(-1);
   const selected = architecture.nodes.find((node) => node.id === selectedNodeId) ?? null;
   const selectedEdge = architecture.edges.find((edge) => edge.id === selectedEdgeId) ?? null;

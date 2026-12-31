@@ -28,36 +28,32 @@ function stable(value: unknown): string {
 /**
  * Session evidence key for the current engine.
  * Position stays in the key because this engine orders nodes by x.
- * Drop position only when the graph-driven engine replaces that ordering.
+ * Array order stays in the key because tied x positions and the first matching
+ * component keep the original node order. Drop both only when the graph-driven
+ * engine replaces that ordering.
  */
-export function evidenceIdentity(architecture: Architecture, testId: string, seed: number): string {
-  const nodes = [...architecture.nodes]
-    .sort((left, right) => left.id.localeCompare(right.id))
-    .map((node) => ({
-      id: node.id,
-      type: node.type,
-      label: node.label,
-      position: node.position,
-      config: node.config,
-      groupId: node.groupId,
-      trustZone: node.trustZone,
-      tenantScope: node.tenantScope,
-      dataOwner: node.dataOwner,
-    }));
-  const edges = [...architecture.edges]
-    .sort((left, right) => left.id.localeCompare(right.id))
-    .map((edge) => ({
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      kind: edge.kind,
-      label: edge.label,
-      boundary: edge.boundary,
-    }));
-  const groups = [...architecture.groups]
-    .sort((left, right) => left.id.localeCompare(right.id))
-    .map((group) => ({ id: group.id, label: group.label, nodeIds: [...group.nodeIds].sort() }));
-  return stable({ testId, seed, nodes, edges, groups });
+export function evidenceIdentity(architecture: Architecture, testId: string, seed: number, scenarioId = ""): string {
+  const nodes = architecture.nodes.map((node) => ({
+    id: node.id,
+    type: node.type,
+    label: node.label,
+    position: node.position,
+    config: node.config,
+    groupId: node.groupId,
+    trustZone: node.trustZone,
+    tenantScope: node.tenantScope,
+    dataOwner: node.dataOwner,
+  }));
+  const edges = architecture.edges.map((edge) => ({
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    kind: edge.kind,
+    label: edge.label,
+    boundary: edge.boundary,
+  }));
+  const groups = architecture.groups.map((group) => ({ id: group.id, label: group.label, nodeIds: [...group.nodeIds] }));
+  return stable({ scenarioId, testId, seed, nodes, edges, groups });
 }
 
 export function evidenceFreshness(storedKey: string | undefined, currentKey: string): EvidenceFreshness {
@@ -82,11 +78,15 @@ function architectureCheck(scenario: Scenario, outcome: TestOutcome, check: Chec
 
 function missingArchitectureText(scenario: Scenario, outcome: TestOutcome, check: CheckOutcome): string {
   const spec = architectureCheck(scenario, outcome, check);
-  const types = spec?.anyOfTypes ?? spec?.allOfTypes ?? [];
-  if (types.includes("react-app")) return "Nothing in this design is a React application.";
-  if (types.length === 0) return `${check.label} is missing.`;
+  const reported = `${check.label}: expected ${check.expected}, actual ${check.actual}`;
+  if (spec?.allOfTypes) return reported;
+  const types = spec?.anyOfTypes ?? [];
+  if (types.includes("react-app") && check.actual === "constraint missing") {
+    return `Nothing in this design is a React application. ${reported}.`;
+  }
+  if (types.length === 0) return `${reported}.`;
   const labels = types.map((type) => catalogEntry(type as ComponentType).label);
-  return `Nothing in this design is a ${labels.join(" or ")}.`;
+  return `Nothing in this design is a ${labels.join(" or ")}. ${reported}.`;
 }
 
 function checkLimit(check: CheckOutcome): string {
@@ -112,17 +112,18 @@ export function describeOutcome(outcome: TestOutcome, scenario: Scenario): Outco
     };
   }
 
-  const causes = outcome.simulation.nodes.filter((node) => node.health === "saturated" || node.health === "unavailable");
+  const observed = outcome.simulation.nodes.filter((node) => node.health === "saturated" || node.health === "unavailable");
   const failed = outcome.checks.find((check) => !check.passed);
   const limit = failed ? checkLimit(failed) : "A public check failed.";
-  if (causes.length > 0) {
-    const named = causes.map((node) => `${node.label} is ${node.health === "saturated" ? "over capacity" : "down"}`).join(". ");
+  const origin = failed?.originLabel ? ` Engine origin: ${failed.originLabel}.` : "";
+  if (observed.length > 0) {
+    const named = observed.map((node) => `${node.label} is ${node.health === "saturated" ? "over capacity" : "down"}`).join(". ");
     return {
-      heading: `${outcome.name} fails at ${causes[0].label}`,
-      body: `${named}. ${limit}.`,
+      heading,
+      body: `${named}. ${limit}.${origin}`,
     };
   }
-  return { heading, body: `${limit}.` };
+  return { heading, body: `${limit}.${origin}` };
 }
 
 function coveringTests(requirementId: string, publicTests: ScenarioTest[]): ScenarioTest[] {
@@ -136,8 +137,7 @@ export function requirementVerdict(input: {
   requirementId: string;
   publicTests: ScenarioTest[];
   results: TestOutcome[];
-  freshness: EvidenceFreshness;
-  revision: number;
+  freshnessByTest: Record<string, EvidenceFreshness>;
 }): RequirementVerdict {
   const covering = coveringTests(input.requirementId, input.publicTests);
   if (covering.length === 0) {
@@ -149,7 +149,7 @@ export function requirementVerdict(input: {
   const ran = covering.filter((test) => relevant.some((result) => result.testId === test.id));
   const failing = relevant.flatMap((result) => result.checks
     .filter((check) => check.requirementId === input.requirementId && !check.passed)
-    .map((check) => ({ check, testName: result.name, testId: result.testId })));
+    .map((check) => ({ check, result })));
 
   let text: string;
   let tone: VerdictTone;
@@ -157,20 +157,31 @@ export function requirementVerdict(input: {
   if (failing[0]) {
     text = `Not met. ${failing[0].check.label} ${failing[0].check.actual}`;
     tone = "fail";
-    testId = failing[0].testId;
+    testId = failing[0].result.testId;
   } else if (ran.length < covering.length) {
     text = "Not tested yet";
     tone = "neutral";
     testId = covering.find((test) => !ran.some((item) => item.id === test.id))?.id ?? testId;
   } else {
     const names = [...new Set(ran.map((test) => test.name))];
+    const current = ran.every((test) => (input.freshnessByTest[test.id] ?? "unverified") === "current");
     text = `Met in ${names.join(", ")}`;
-    tone = "met";
+    tone = current ? "met" : "neutral";
     testId = ran[0]?.id ?? testId;
   }
 
-  if (input.freshness === "stale" && ran.length > 0) text = `${text} at rev ${input.revision}`;
-  if (input.freshness === "unverified" && ran.length > 0) text = `${text} unverified`;
+  const ranResults = ran.flatMap((test) => relevant.filter((result) => result.testId === test.id));
+  const revisions = new Set(ranResults.map((result) => result.simulation.architectureRevision));
+  const mixedRevisions = revisions.size > 1;
+  const notes = ran.flatMap((test) => {
+    const result = relevant.find((item) => item.testId === test.id);
+    const freshness = input.freshnessByTest[test.id] ?? "unverified";
+    if (!result) return [];
+    if (freshness === "current" && !mixedRevisions) return [];
+    if (freshness === "unverified") return [`${result.name} at rev ${result.simulation.architectureRevision} unverified`];
+    return [`${result.name} at rev ${result.simulation.architectureRevision}`];
+  });
+  if (notes.length > 0 && ran.length > 0 && text !== "Not tested yet") text = `${text}. ${notes.join(". ")}`;
   return { text, tone, testId };
 }
 
@@ -214,7 +225,24 @@ export function freshnessFor(
   keys: Record<string, string>,
   architecture: Architecture,
   seed: number,
+  scenarioId = "",
 ): EvidenceFreshness {
   if (!testId) return "current";
-  return evidenceFreshness(keys[testId], evidenceIdentity(architecture, testId, seed));
+  return evidenceFreshness(keys[testId], evidenceIdentity(architecture, testId, seed, scenarioId));
+}
+
+export function selectedOutcome(results: TestOutcome[], activeResultId: string | null): TestOutcome | undefined {
+  if (!activeResultId) return results.at(-1);
+  return results.find((result) => result.testId === activeResultId);
+}
+
+export function chartSeries(
+  timeline: Array<{ t: number; p95Ms: number }>,
+  previous: Array<{ t: number; p95Ms: number }> = [],
+): Array<{ t: number; p95Ms: number; previous?: number }> {
+  return timeline.map((point) => ({
+    t: point.t,
+    p95Ms: point.p95Ms,
+    previous: previous.find((item) => item.t === point.t)?.p95Ms,
+  }));
 }

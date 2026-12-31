@@ -21,7 +21,8 @@ import { clampLayout, DEFAULT_LAYOUT, layoutForInspector, loadLayout, saveLayout
 import { RequirementsBrief } from "./RequirementsBrief";
 import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
-import { evidenceFreshness, evidenceIdentity, freshnessFor, progressStep, worstFreshness, type ProgressStep } from "./workspace-evidence";
+import { StaleSubmitDialog } from "./StaleSubmitDialog";
+import { evidenceFreshness, evidenceIdentity, freshnessFor, progressStep, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
 
 type MobilePane = "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
 
@@ -77,7 +78,7 @@ export function Workspace() {
     scenario: scenario ?? null,
     selectedLabel: selected?.label ?? null,
   });
-  const active = store.results.find((result) => result.testId === store.activeResultId) ?? store.results.at(-1);
+  const active = selectedOutcome(store.results, store.activeResultId);
   const previous = store.previousResults.find((result) => result.testId === active?.testId);
   const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
   const collapsed = store.collapsed;
@@ -90,17 +91,20 @@ export function Workspace() {
     ? "current"
     : worstFreshness(publicResults.map((result) => evidenceFreshness(
       store.evidenceKeys[result.testId],
-      evidenceIdentity(store.architecture, result.testId, store.seed),
+      evidenceIdentity(store.architecture, result.testId, store.seed, scenario?.id ?? ""),
     )));
-  const activeFreshness = freshnessFor(active?.testId, store.evidenceKeys, store.architecture, store.seed);
+  const activeFreshness = freshnessFor(active?.testId, store.evidenceKeys, store.architecture, store.seed, scenario?.id ?? "");
   const step = progressStep({
     nodeCount: store.architecture.nodes.length,
     publicTests: scenario?.publicTests ?? [],
     results: store.results,
     freshness,
   });
-  const revision = active?.simulation.architectureRevision ?? store.architecture.revision;
   const evidenceStale = publicResults.length > 0 && freshness !== "current";
+  const requestSubmit = () => {
+    if (evidenceStale) setSubmitChoices(true);
+    else submitNow();
+  };
   const shownLayout = desktop && (selected || selectedEdge) ? layoutForInspector(layout, window.innerWidth) : layout;
 
   useEffect(() => {
@@ -183,27 +187,9 @@ export function Workspace() {
             <span className="hidden sm:inline">{store.theme === "dark" ? "Light" : "Dark"}</span>
           </Button>
           {scenario && store.mode !== "sandbox" && (
-            <div className="relative">
-              <Button
-                size="sm"
-                onClick={() => {
-                  if (evidenceStale) setSubmitChoices((open) => !open);
-                  else submitNow();
-                }}
-              >
-                Submit
-              </Button>
-              {submitChoices && (
-                <div className="absolute right-0 z-20 mt-1 w-56 rounded-md border border-border bg-panel p-2 shadow-sm">
-                  <Button size="sm" className="w-full" onClick={() => { store.runAllPublicTests(); submitNow(); }}>
-                    Run all tests, then submit
-                  </Button>
-                  <Button size="sm" variant="ghost" className="mt-1 w-full" onClick={submitNow}>
-                    Submit as is
-                  </Button>
-                </div>
-              )}
-            </div>
+            <Button size="sm" data-testid="submit-top" onClick={requestSubmit}>
+              Submit
+            </Button>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -245,7 +231,7 @@ export function Workspace() {
             onToggle={() => store.togglePanel("requirements")}
             className="min-h-0 flex-1"
           >
-            <RequirementsBrief scenario={scenario} freshness={freshness} revision={revision} onOpenTest={openTest} />
+            <RequirementsBrief scenario={scenario} onOpenTest={openTest} />
           </SectionFrame>
         </div>
         {!collapsed.requirements && desktop ? (
@@ -294,9 +280,12 @@ export function Workspace() {
                 scenario={scenario}
                 active={active}
                 previous={previous}
+                selectedTestId={store.activeResultId}
                 freshness={active ? activeFreshness : "current"}
+                evidenceStale={evidenceStale}
                 justificationOpen={justificationOpen}
                 onJustificationOpen={setJustificationOpen}
+                onRequestSubmit={requestSubmit}
               />
             </SectionFrame>
           </div>
@@ -353,6 +342,12 @@ export function Workspace() {
           </SectionFrame>
         </div>
       </div>
+      <StaleSubmitDialog
+        open={submitChoices}
+        onOpenChange={setSubmitChoices}
+        onRunThenSubmit={() => { store.runAllPublicTests(); submitNow(); }}
+        onSubmitAsIs={submitNow}
+      />
     </div>
   );
 }

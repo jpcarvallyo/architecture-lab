@@ -310,6 +310,49 @@ test("canvas edits write a what-changed note and a temporary node mark", async (
   await expect(page.getByTestId("suggested-prompts")).not.toContainText("recommend");
 });
 
+async function startEditedPeak(page: import("@playwright/test").Page) {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("start-document-processing").click();
+  await add(page, "client");
+  await add(page, "api-gateway");
+  await add(page, "message-queue");
+  await add(page, "worker");
+  await add(page, "postgres");
+  await connect(page, "Client", "API gateway");
+  await connect(page, "API gateway", "Message queue");
+  await connect(page, "Message queue", "Background worker");
+  await connect(page, "Background worker", "PostgreSQL");
+  await page.getByTestId("run-dp-peak").click();
+  await expect(page.getByTestId("test-outcome")).toContainText("Peak load");
+  await page.getByTestId("node-Background worker").click();
+  await page.getByTestId("inspector-panel").locator("label", { hasText: /^replicas/ }).locator("input").fill("4");
+  await expect(page.getByText("Peak load results are from rev")).toBeVisible();
+}
+
+test("stale top-bar submit can rerun public tests before submitting", async ({ page }) => {
+  await startEditedPeak(page);
+  await page.getByTestId("test-tab-dp-normal").click();
+  await expect(page.getByTestId("unrun-selection")).toContainText("Normal load has not been run");
+  await expect(page.getByTestId("test-outcome")).toHaveCount(0);
+  await page.getByTestId("submit-top").click();
+  await expect(page.getByTestId("stale-submit-dialog")).toBeVisible();
+  await page.getByTestId("submit-run-then-submit").click();
+  await expect(page.getByTestId("report-view")).toBeVisible();
+});
+
+test("stale evidence submit can submit the existing results as they are", async ({ page }) => {
+  await startEditedPeak(page);
+  await page.getByText("Submit justification").click();
+  await page.getByTestId("submit-interview").click();
+  await expect(page.getByTestId("stale-submit-dialog")).toBeVisible();
+  await page.getByTestId("submit-as-is").click();
+  await expect(page.getByTestId("report-view")).toBeVisible();
+});
+
 test("campaign workflow failure is visible before protections are added", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {

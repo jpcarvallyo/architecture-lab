@@ -5,7 +5,7 @@ import type { Justification } from "../grading/grade";
 import type { TestOutcome } from "../grading/evaluate";
 import type { Scenario } from "../scenarios/types";
 import { useLabStore } from "../store/lab-store";
-import { describeOutcome, displayMetric, type EvidenceFreshness } from "./workspace-evidence";
+import { chartSeries, describeOutcome, displayMetric, type EvidenceFreshness } from "./workspace-evidence";
 
 const JUSTIFICATION_FIELDS = [
   ["requirements", "What were the most important requirements?"],
@@ -22,28 +22,33 @@ export function EvidenceDock({
   scenario,
   active,
   previous,
+  selectedTestId,
   freshness,
+  evidenceStale,
   justificationOpen,
   onJustificationOpen,
+  onRequestSubmit,
 }: {
   scenario: Scenario | null;
   active: TestOutcome | undefined;
   previous: TestOutcome | undefined;
+  selectedTestId: string | null;
   freshness: EvidenceFreshness;
+  evidenceStale: boolean;
   justificationOpen: boolean;
   onJustificationOpen: (open: boolean) => void;
+  onRequestSubmit: () => void;
 }) {
   const store = useLabStore();
   const publicTests = scenario?.publicTests ?? [];
   const described = active && scenario ? describeOutcome(active, scenario) : null;
+  const selectedName = publicTests.find((item) => item.id === selectedTestId)?.name
+    ?? scenario?.hiddenTests.find((item) => item.id === selectedTestId)?.name
+    ?? selectedTestId;
   const test = scenario?.publicTests.find((item) => item.id === active?.testId)
     ?? (store.report ? scenario?.hiddenTests.find((item) => item.id === active?.testId) : undefined);
   const p95Limit = test?.checks.find((check) => check.metric === "p95Ms")?.value;
-  const chart = (active?.simulation.timeline ?? []).map((point) => ({
-    t: point.t,
-    p95Ms: Math.max(point.p95Ms, 0.1),
-    previous: previous?.simulation.timeline.find((item) => item.t === point.t)?.p95Ms,
-  }));
+  const chart = chartSeries(active?.simulation.timeline ?? [], previous?.simulation.timeline ?? []);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -78,15 +83,18 @@ export function EvidenceDock({
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-3 py-2">
         <p className="text-[11px] text-muted-foreground">Simulated workload. These numbers are teaching estimates.</p>
+        {selectedTestId && !active && (
+          <p className="mt-2 text-sm" data-testid="unrun-selection">{selectedName} has not been run.</p>
+        )}
         {freshness !== "current" && active && (
           <div className="mt-2">
-            <p className="text-[15px] font-medium">These results are from rev {active.simulation.architectureRevision}</p>
+            <p className="text-[15px] font-medium">{active.name} results are from rev {active.simulation.architectureRevision}</p>
             <p className="text-xs text-load">{freshness === "unverified" ? "Unverified" : "Out of date"}</p>
             <p className="text-xs text-muted-foreground">The design has changed since this run, or the session no longer has the snapshot this result used. Run the tests again to see what your change did.</p>
           </div>
         )}
         {active && described && !justificationOpen && (
-          <div className="mt-2 grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)]">
+          <div className="mt-2 grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
             <div>
               <p className="flex min-w-0 items-baseline gap-2">
                 <span className={`text-[15px] font-medium ${active.passed ? "text-foreground" : "text-fail"}`} data-testid="test-outcome">
@@ -95,6 +103,17 @@ export function EvidenceDock({
                 <span className="shrink-0 font-mono text-[11px] text-muted-foreground">rev {active.simulation.architectureRevision}</span>
               </p>
               <p className="mt-1 text-sm leading-5">{described.heading}. {described.body}</p>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-xs" data-testid="evidence-metrics">
+                <p className="rounded-lg bg-muted/70 px-2 py-1.5">Throughput {active.simulation.throughput}/s</p>
+                <p className="rounded-lg bg-muted/70 px-2 py-1.5">p95 {active.simulation.p95Ms} ms</p>
+                <p className="rounded-lg bg-muted/70 px-2 py-1.5">Errors {(active.simulation.errorRate * 100).toFixed(1)}%</p>
+                <p className="rounded-lg bg-muted/70 px-2 py-1.5">Availability {(active.simulation.availability * 100).toFixed(1)}%</p>
+              </div>
+              <details className="mt-2 text-xs text-muted-foreground">
+                <summary className="cursor-pointer">More run metrics</summary>
+                <p className="mt-1">Cost ${active.simulation.estimatedCostUsd} · tokens {active.simulation.tokenConsumption} · recovery {displayMetric(active.simulation.recoverySec)}{active.simulation.recoverySec === Number.POSITIVE_INFINITY ? "" : "s"}</p>
+                {previous && <p className="mt-1">Previous p95 {previous.simulation.p95Ms} ms, errors {(previous.simulation.errorRate * 100).toFixed(1)}%</p>}
+              </details>
               {scenario?.track === "frontend" ? (
                 <FrontendCommit outcome={active} />
               ) : (
@@ -102,7 +121,7 @@ export function EvidenceDock({
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chart}>
                       <XAxis dataKey="t" hide />
-                      <YAxis hide scale="log" domain={["auto", "auto"]} />
+                      <YAxis hide domain={["auto", "auto"]} />
                       <ChartTooltip />
                       {typeof p95Limit === "number" && <ReferenceLine y={p95Limit} stroke="var(--ink-3)" strokeDasharray="4 4" />}
                       {previous && <Line type="monotone" dataKey="previous" stroke="var(--ink-3)" dot={false} strokeWidth={1} />}
@@ -124,24 +143,24 @@ export function EvidenceDock({
               )}
             </div>
             <div className="overflow-x-auto">
-            <table className="w-full min-w-[28rem] text-left text-xs">
+            <table className="w-full min-w-[32rem] text-left text-xs">
               <thead>
                 <tr className="text-ink-3">
                   <th className="py-1 pr-2 font-medium">Check</th>
+                  <th className="py-1 pr-2 font-medium">Current</th>
                   <th className="py-1 pr-2 font-medium">Limit</th>
-                  <th className="py-1 pr-2 font-medium">Previous</th>
-                  <th className="py-1 font-medium">Current</th>
+                  <th className="py-1 font-medium">Previous</th>
                 </tr>
               </thead>
               <tbody>
                 {active.checks.map((check) => {
                   const prior = previous?.checks.find((item) => item.label === check.label);
                   return (
-                    <tr key={check.label} className="border-t border-border">
-                      <td className="py-1 pr-2">{check.label}</td>
-                      <td className="py-1 pr-2 font-mono break-all">{check.expected}</td>
-                      <td className="py-1 pr-2 font-mono break-all">{prior?.actual ?? "none"}</td>
-                      <td className={`py-1 font-mono break-all ${check.passed ? "" : "text-fail"}`}>{check.actual.includes("Infinity") ? "Never" : check.actual}</td>
+                    <tr key={check.label} className="border-t border-border align-top">
+                      <td className="py-1 pr-2 break-words">{check.label}</td>
+                      <td className={`py-1 pr-2 font-mono break-words ${check.passed ? "" : "text-fail"}`}>{check.actual.includes("Infinity") ? "Never" : check.actual}</td>
+                      <td className="py-1 pr-2 font-mono break-words">{check.expected}</td>
+                      <td className="py-1 font-mono break-words">{prior?.actual ?? "none"}</td>
                     </tr>
                   );
                 })}
@@ -156,6 +175,9 @@ export function EvidenceDock({
               </div>
             ))}
           </div>
+        )}
+        {evidenceStale && !active && (
+          <p className="mt-2 text-xs text-load">Some public results are out of date. Submit will ask whether to rerun them.</p>
         )}
         {scenario && store.mode !== "sandbox" && (
           <div className="mt-3">
@@ -178,7 +200,7 @@ export function EvidenceDock({
                   ))}
                 </div>
                 <div>
-                  <Button data-testid="submit-interview" onClick={() => void store.submit()}>Submit architecture</Button>
+                  <Button data-testid="submit-interview" onClick={onRequestSubmit}>Submit architecture</Button>
                 </div>
               </div>
             )}

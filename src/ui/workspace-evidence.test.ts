@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createNode, emptyArchitecture } from "../domain/architecture";
 import type { Architecture } from "../domain/types";
 import { evaluateScenarioTest } from "../grading/evaluate";
 import { getScenario } from "../scenarios/catalog";
@@ -14,12 +15,14 @@ const FIXTURES = {
   "monitoring-console-no-browser-ui": noBrowser,
 } as Record<string, Architecture>;
 import {
+  chartSeries,
   describeOutcome,
   evidenceFreshness,
   evidenceIdentity,
   mergePublicRun,
   progressStep,
   requirementVerdict,
+  selectedOutcome,
 } from "./workspace-evidence";
 
 function fixture(name: string): Architecture {
@@ -76,6 +79,31 @@ describe("evidence identity", () => {
     expect(evidenceFreshness(key, key)).toBe("current");
     expect(evidenceFreshness(key, evidenceIdentity({ ...architecture, revision: architecture.revision }, "dp-normal", 42))).toBe("stale");
   });
+
+  it("changes when two selector stores swap order, and the engine outcome changes with that order", () => {
+    const scenario = getScenario("agent-monitor");
+    if (!scenario) throw new Error("agent-monitor");
+    const test = scenario.publicTests.find((item) => item.id === "fm-normal");
+    if (!test) throw new Error("fm-normal");
+    const browser = { ...createNode("browser-client", { x: 0, y: 0 }, "Browser"), id: "browser" };
+    const app = { ...createNode("react-app", { x: 180, y: 0 }, "App"), id: "app" };
+    const narrow = {
+      ...createNode("selector-store", { x: 360, y: 0 }, "Narrow store"),
+      id: "store-b",
+      config: { ...createNode("selector-store", { x: 360, y: 0 }).config, subscribersPerEvent: 3, subscriptionMode: "selector" as const },
+    };
+    const wide = {
+      ...createNode("selector-store", { x: 360, y: 40 }, "Wide store"),
+      id: "store-a",
+      config: { ...createNode("selector-store", { x: 360, y: 40 }).config, subscribersPerEvent: 800, subscriptionMode: "selector" as const },
+    };
+    const forward: Architecture = { ...emptyArchitecture(), revision: 1, nodes: [browser, app, narrow, wide] };
+    const reversed: Architecture = { ...forward, nodes: [browser, app, wide, narrow] };
+    const forwardOutcome = evaluateScenarioTest(scenario, forward, test, 42);
+    const reversedOutcome = evaluateScenarioTest(scenario, reversed, test, 42);
+    expect(forwardOutcome.simulation.p50Ms).not.toBe(reversedOutcome.simulation.p50Ms);
+    expect(evidenceIdentity(forward, "fm-normal", 42, scenario.id)).not.toBe(evidenceIdentity(reversed, "fm-normal", 42, scenario.id));
+  });
 });
 
 describe("requirement verdicts", () => {
@@ -87,8 +115,7 @@ describe("requirement verdicts", () => {
       requirementId: "dp-db",
       publicTests: scenario.publicTests,
       results: [],
-      freshness: "current",
-      revision: 1,
+      freshnessByTest: {},
     });
     expect(verdict.text).toBe("No public test covers this");
     expect(JSON.stringify(scenario.publicTests)).not.toContain("dp-primary");
@@ -101,16 +128,14 @@ describe("requirement verdicts", () => {
       requirementId: "dp-peak",
       publicTests: scenario.publicTests,
       results: [],
-      freshness: "current",
-      revision: 1,
+      freshnessByTest: {},
     }).text).toBe("Not tested yet");
 
     const failed = requirementVerdict({
       requirementId: "dp-peak",
       publicTests: scenario.publicTests,
       results: [peak],
-      freshness: "current",
-      revision: peak.simulation.architectureRevision,
+      freshnessByTest: { "dp-peak": "current" },
     });
     expect(failed.text.startsWith("Not met.")).toBe(true);
     expect(failed.text).toContain(peak.checks.find((check) => !check.passed)?.label ?? "");
@@ -121,25 +146,67 @@ describe("requirement verdicts", () => {
       requirementId: "dp-peak",
       publicTests: scenario.publicTests,
       results: [passing],
-      freshness: "current",
-      revision: passing.simulation.architectureRevision,
+      freshnessByTest: { "dp-peak": "current" },
     }).text).toBe("Met in Peak load");
 
     expect(requirementVerdict({
       requirementId: "dp-peak",
       publicTests: scenario.publicTests,
-      results: [peak],
-      freshness: "stale",
-      revision: 38,
+      results: [{ ...peak, simulation: { ...peak.simulation, architectureRevision: 38 } }],
+      freshnessByTest: { "dp-peak": "stale" },
     }).text).toContain("at rev 38");
 
     expect(requirementVerdict({
       requirementId: "dp-peak",
       publicTests: scenario.publicTests,
       results: [peak],
-      freshness: "unverified",
-      revision: peak.simulation.architectureRevision,
+      freshnessByTest: { "dp-peak": "unverified" },
     }).text).toContain("unverified");
+  });
+
+  it("does not count a stale pass as currently met and names each covering revision", () => {
+    const passing = publicOutcome("document-processing", fixture("document-processing-4-workers"), "dp-peak").outcome;
+    const stale = requirementVerdict({
+      requirementId: "dp-peak",
+      publicTests: scenario.publicTests,
+      results: [{ ...passing, simulation: { ...passing.simulation, architectureRevision: 12 } }],
+      freshnessByTest: { "dp-peak": "stale" },
+    });
+    expect(stale.tone).not.toBe("met");
+    expect(stale.text).toContain("at rev 12");
+
+    const campaign = getScenario("campaign-generation");
+    if (!campaign) throw new Error("campaign-generation");
+    const covering = campaign.publicTests.filter((test) => (
+      test.checks.some((check) => check.requirementId === "cg-generate")
+      || test.architectureChecks.some((check) => check.requirementId === "cg-generate")
+    ));
+    expect(covering.length).toBeGreaterThan(1);
+    const mixedResults = covering.map((test, index) => ({
+      testId: test.id,
+      name: test.name,
+      visibility: "public" as const,
+      passed: true,
+      checks: test.checks.filter((check) => check.requirementId === "cg-generate").map((check) => ({
+        label: check.label,
+        passed: true,
+        expected: "ok",
+        actual: "ok",
+        requirementId: check.requirementId,
+        originLabel: null,
+        consequence: "held",
+      })),
+      simulation: { architectureRevision: index === 0 ? 4 : 9 },
+    }));
+    const mixed = requirementVerdict({
+      requirementId: "cg-generate",
+      publicTests: campaign.publicTests,
+      results: mixedResults as never,
+      freshnessByTest: Object.fromEntries(covering.map((test, index) => [test.id, index === 0 ? "current" : "stale"])),
+    });
+    expect(mixed.tone).not.toBe("met");
+    expect(mixed.text).toContain("rev 4");
+    expect(mixed.text).toContain("rev 9");
   });
 });
 
@@ -169,6 +236,36 @@ describe("describeOutcome", () => {
     expect(described.heading).toContain("Peak load");
     expect(described.body).toContain(worker?.label ?? "worker");
     expect(`${described.heading} ${described.body}`).not.toMatch(/max/i);
+    expect(described.heading).not.toMatch(/fails at/i);
+    const failed = outcome.checks.find((check) => !check.passed);
+    expect(described.body).toContain(failed?.actual ?? "missing-actual");
+  });
+
+  it("does not claim every allOf type is absent when the check is only partly satisfied", () => {
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const outcome = publicOutcome("document-processing", fixture("document-processing-2-workers"), "dp-peak").outcome;
+    const partial = {
+      ...outcome,
+      checks: [{
+        label: "Needs a queue and a worker",
+        passed: false,
+        expected: "all of: message-queue, worker",
+        actual: "constraint missing",
+        requirementId: "dp-async",
+        originLabel: null,
+        consequence: "The simulation may still run, but this requirement is not structurally supported.",
+      }],
+    };
+    const described = describeOutcome(partial, {
+      ...scenario,
+      publicTests: scenario.publicTests.map((test) => test.id === "dp-peak" ? {
+        ...test,
+        architectureChecks: [{ id: "partial", label: "Needs a queue and a worker", requirementId: "dp-async", allOfTypes: ["message-queue", "worker"] }],
+      } : test),
+    });
+    expect(described.body).toContain("constraint missing");
+    expect(described.body).not.toMatch(/Nothing in this design is a Message queue or Background worker/);
   });
 
   it("does not blame a healthy node when the missing piece is the React application", () => {
@@ -208,5 +305,26 @@ describe("run all public tests", () => {
     expect(batched.previousResults).not.toEqual(loopedPrevious);
     expect(batched.results.map((result) => result.testId).sort()).toEqual(scenario.publicTests.map((test) => test.id).sort());
     expect(batched.activeResultId).toBeTruthy();
+  });
+});
+
+describe("selected evidence", () => {
+  it("does not fall back to another result when the selected public test has not run", () => {
+    const architecture = fixture("document-processing-4-workers");
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const peak = evaluateScenarioTest(scenario, architecture, scenario.publicTests[1], 42);
+    expect(selectedOutcome([peak], "dp-normal")).toBeUndefined();
+    expect(selectedOutcome([peak], null)?.testId).toBe(peak.testId);
+    expect(selectedOutcome([peak], peak.testId)?.testId).toBe(peak.testId);
+  });
+});
+
+describe("chart values", () => {
+  it("keeps an exact zero instead of raising it for the chart", () => {
+    const series = chartSeries([{ t: 0, p95Ms: 0 }, { t: 1, p95Ms: 12.5 }], [{ t: 1, p95Ms: 0 }]);
+    expect(series[0]?.p95Ms).toBe(0);
+    expect(series[1]?.p95Ms).toBe(12.5);
+    expect(series[1]?.previous).toBe(0);
   });
 });

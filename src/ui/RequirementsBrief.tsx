@@ -1,17 +1,13 @@
 import { Button } from "@/components/ui/button";
 import type { Scenario } from "../scenarios/types";
 import { useLabStore } from "../store/lab-store";
-import { requirementVerdict, type EvidenceFreshness } from "./workspace-evidence";
+import { freshnessFor, requirementVerdict } from "./workspace-evidence";
 
 export function RequirementsBrief({
   scenario,
-  freshness,
-  revision,
   onOpenTest,
 }: {
   scenario: Scenario | null;
-  freshness: EvidenceFreshness;
-  revision: number;
   onOpenTest: (testId: string) => void;
 }) {
   const store = useLabStore();
@@ -19,18 +15,24 @@ export function RequirementsBrief({
     return <p className="text-sm text-muted-foreground">Sandbox has no required design. Build any graph and run a manual simulation from a scenario later if you want thresholds.</p>;
   }
 
+  const freshnessByTest = Object.fromEntries(scenario.publicTests.map((test) => [
+    test.id,
+    freshnessFor(test.id, store.evidenceKeys, store.architecture, store.seed, scenario.id),
+  ]));
   const verdicts = scenario.requirements.map((requirement) => requirementVerdict({
     requirementId: requirement.id,
     publicTests: scenario.publicTests,
     results: store.results,
-    freshness,
-    revision,
+    freshnessByTest,
   }));
   const met = verdicts.filter((verdict) => verdict.tone === "met").length;
 
   return (
     <>
       <p className="text-sm leading-6 text-muted-foreground">{scenario.summary}</p>
+      <ul className="mt-3 space-y-2 text-sm leading-5">
+        {scenario.customerObjectives.map((item) => <li key={item}>{item}</li>)}
+      </ul>
       <div className="mt-4 flex items-baseline justify-between gap-2">
         <h3 className="text-[13px] font-medium">Requirements</h3>
         <span className="font-mono text-xs text-ink-3">{met} of {scenario.requirements.length} met</span>
