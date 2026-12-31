@@ -122,6 +122,18 @@ function CanvasInner() {
         <Button size="sm" variant="ghost" data-testid="fit-canvas" onClick={() => fitView({ padding: 0.16, maxZoom: 1, minZoom: 0.9 })}>
           Fit
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="clean-up-diagram"
+          disabled={nodeCount === 0}
+          onClick={() => {
+            dispatch({ type: "layout_diagram" });
+            window.setTimeout(() => fitView({ padding: 0.16, duration: 200, maxZoom: 1, minZoom: 0.9 }), 40);
+          }}
+        >
+          Clean up
+        </Button>
         <span className={`truncate text-xs ${notice ? "text-amber-500" : "text-muted-foreground"}`} data-testid="connect-notice">
           {notice ?? "Drag a handle onto another component to connect."}
         </span>

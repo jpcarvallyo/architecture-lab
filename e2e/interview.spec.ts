@@ -229,6 +229,41 @@ test("header hides Commands and Command-K still opens the palette", async ({ pag
   await expect(page.getByRole("heading", { name: "Progress" })).toBeVisible();
 });
 
+test("clean up arranges a scattered diagram and undo restores it", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("start-document-processing").click();
+  await page.getByTestId("add-client").click();
+  await page.getByTestId("add-worker").click();
+  await page.getByTestId("add-postgres").click();
+  await page.getByTestId("node-Client").click();
+  await page.getByTestId("connect-mode").click();
+  await page.getByTestId("node-Background worker").click();
+  await page.getByTestId("node-Background worker").click();
+  await page.getByTestId("connect-mode").click();
+  await page.getByTestId("node-PostgreSQL").click();
+  const flowPosition = async (label: string) => page.getByTestId(`node-${label}`).evaluate((node) => {
+    const wrapper = node.closest(".react-flow__node") as HTMLElement | null;
+    return wrapper?.style.transform ?? "";
+  });
+  const before = await flowPosition("Client");
+  await page.getByTestId("clean-up-diagram").click();
+  await expect.poll(async () => {
+    const client = await page.getByTestId("node-Client").boundingBox();
+    const worker = await page.getByTestId("node-Background worker").boundingBox();
+    const database = await page.getByTestId("node-PostgreSQL").boundingBox();
+    if (!client || !worker || !database) return false;
+    return client.x < worker.x && worker.x < database.x;
+  }).toBe(true);
+  await expect(page.getByTestId("activity-entry")).toHaveCount(5);
+  expect(await flowPosition("Client")).not.toBe(before);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => flowPosition("Client")).toBe(before);
+});
+
 test("canvas edits write a what-changed note and a temporary node mark", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {

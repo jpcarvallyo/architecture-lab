@@ -2,6 +2,7 @@ import { z } from "zod";
 import { cloneArchitecture, createNode, findNode } from "./architecture";
 import { catalogEntry, isComponentType } from "./catalog";
 import { connectionError } from "./connections";
+import { cleanArchitectureLayout } from "./layout";
 import { createId } from "./ids";
 import type {
   Architecture,
@@ -100,6 +101,7 @@ export const commandSchema = z.discriminatedUnion("type", [
     position: z.object({ x: z.number(), y: z.number() }),
   }),
   z.object({ type: z.literal("clone_component"), nodeId: z.string().min(1) }),
+  z.object({ type: z.literal("layout_diagram") }),
   z.object({
     type: z.literal("group_components"),
     nodeIds: z.array(z.string().min(1)).min(2),
@@ -206,6 +208,9 @@ export function applyCommand(current: Architecture, raw: ArchitectureCommand): C
       if (!node) return fail(current, "Component not found");
       node.position = command.position;
       return { ok: true, architecture: bump(architecture) };
+    }
+    case "layout_diagram": {
+      return { ok: true, architecture: cleanArchitectureLayout(current) };
     }
     case "clone_component": {
       const node = findNode(architecture, command.nodeId);

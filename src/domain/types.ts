@@ -195,6 +195,7 @@ export type ArchitectureCommand =
   | { type: "connect_components"; sourceId: string; targetId: string; kind?: EdgeKind; label?: string; boundary?: BoundaryKind }
   | { type: "disconnect_components"; edgeId: string }
   | { type: "move_component"; nodeId: string; position: Position }
+  | { type: "layout_diagram" }
   | { type: "clone_component"; nodeId: string }
   | { type: "group_components"; nodeIds: string[]; label: string }
   | { type: "label_edge"; edgeId: string; label: string; kind?: EdgeKind; boundary?: BoundaryKind }

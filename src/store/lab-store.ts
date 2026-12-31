@@ -389,12 +389,14 @@ export const useLabStore = create<LabState>((set, get) => ({
     const current = get().architecture;
     const result = applyCommand(current, command);
     if (!result.ok) return result.error ?? "Command failed";
+    if (result.architecture === current) return null;
+    const layoutOnly = command.type === "move_component" || command.type === "layout_diagram";
     set({
       past: [...get().past, current],
       future: [],
       architecture: result.architecture,
       activity: nextActivity(get().activity, current, result.architecture, source === "assistant" ? "assistant" : "candidate", "mutation"),
-      userMutations: get().userMutations + (source === "user" && command.type !== "move_component" ? 1 : 0),
+      userMutations: get().userMutations + (source === "user" && !layoutOnly ? 1 : 0),
       assistantMutations: get().assistantMutations + (source === "assistant" ? 1 : 0),
       selectedNodeId: result.createdId && command.type === "add_component" ? result.createdId : get().selectedNodeId,
     });
