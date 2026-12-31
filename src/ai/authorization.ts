@@ -77,11 +77,33 @@ export function operationsMatch(expected: AuthorizedOperation[], actual: Authori
   });
 }
 
+function commandText(message: string): string {
+  return message.trim().replace(/[.!]+$/g, "").trim();
+}
+
 function uncertainIntent(message: string): boolean {
-  const text = message.trim();
+  const text = commandText(message);
   return /[?]/.test(text)
     || /^(should|can|could|would|may|is|are|do|does|did|will|what|why|how)\b/i.test(text)
     || /\b(don't|do not|dont|never|not)\b/i.test(text);
+}
+
+function unsupportedInstruction(message: string): boolean {
+  const text = commandText(message);
+  const withoutBetween = text.replace(/\bbetween\b[\s\S]+$/i, "");
+  return /\b(or|if|unless|when|once|later|then|after|before)\b/i.test(text)
+    || /\b(and then|and also)\b/i.test(text)
+    || (/\band\b/i.test(withoutBetween) && !/^connect\b.+\bto\b/i.test(text));
+}
+
+function namedComponentTypes(phrase: string): ComponentType[] {
+  const lower = phrase.toLowerCase();
+  const found = new Set<ComponentType>();
+  if (/\bqueue\b/.test(lower) && !lower.includes("dead")) found.add("message-queue");
+  for (const entry of CATALOG) {
+    if (lower.includes(entry.label.toLowerCase()) || lower.includes(entry.type)) found.add(entry.type);
+  }
+  return [...found];
 }
 
 function namedNodes(architecture: Architecture, phrase: string): ArchitectureNode[] {
@@ -112,17 +134,21 @@ function looksLikeMutation(message: string): boolean {
 }
 
 export function planCandidateMutation(message: string, architecture: Architecture, mode: InterviewMode): CandidatePlan {
-  const text = message.trim();
+  const text = commandText(message);
   const mutationLike = looksLikeMutation(text) || /^add /i.test(text) || /\b(replica|connect|remove|delete)\b/i.test(text);
   if (!mutationLike) return { kind: "none" };
   if (uncertainIntent(text)) {
     return { kind: "clarify", reply: "That request is a question or a negation. Say the exact change if you want me to apply it." };
   }
+  if (unsupportedInstruction(text)) {
+    return { kind: "clarify", reply: "That instruction is alternative, conditional, or compound. Say one exact change if you want me to apply it." };
+  }
 
   const addMatch = text.match(/^add (?:a |an )?(.+?)(?: between| in front| before| after|$)/i);
   if (/^add /i.test(text) && addMatch) {
-    const type = matchType(addMatch[1] ?? text);
-    if (!type || !isComponentType(type)) {
+    const namedTypes = namedComponentTypes(addMatch[1] ?? text);
+    const type = namedTypes.length === 1 ? namedTypes[0]! : matchType(addMatch[1] ?? text);
+    if (namedTypes.length !== 1 || !type || !isComponentType(type)) {
       return { kind: "clarify", reply: "Name the component type explicitly. I will not choose a component for you." };
     }
     const calls: MutationToolCall[] = [{ name: "add_component", args: { componentType: type } }];
@@ -144,8 +170,14 @@ export function planCandidateMutation(message: string, architecture: Architectur
     };
   }
 
-  const replicaMatch = text.match(/(\d+)\s*(?:workers|replicas|worker count)/i) ?? text.match(/from \d+ to (\d+)/i);
+  const replicaCounts = [...text.matchAll(/(\d+)\s*(?:workers|replicas|worker count)/gi)];
+  const replicaMatch = replicaCounts.length === 1
+    ? replicaCounts[0]
+    : text.match(/from \d+ to (\d+)/i);
   if (/replica|worker count|increase|set/i.test(text) && replicaMatch) {
+    if (replicaCounts.length > 1) {
+      return { kind: "clarify", reply: "Name one replica count. I will not choose between alternatives." };
+    }
     const count = Number(replicaMatch[1]);
     const target = resolveNamedNode(architecture, text);
     if (!target || target === "ambiguous") {
@@ -201,16 +233,21 @@ export function planCandidateMutation(message: string, architecture: Architectur
 }
 
 export function planCandidateSimulation(message: string, scenario: Scenario | null): SimulationPlan {
-  const text = message.trim();
+  const text = commandText(message);
   if (!/\b(run|simulate|simulation)\b/i.test(text)) return { kind: "none" };
   if (!scenario) {
     return { kind: "clarify", reply: "Name the public test to run. I will not choose a simulation for you." };
   }
-  if (uncertainIntent(text) || !/^(run|simulate)\b/i.test(text)) {
+  if (uncertainIntent(text) || unsupportedInstruction(text) || !/^(run|simulate)\b/i.test(text)) {
     return { kind: "clarify", reply: "Say the exact public test to run, for example Run the Normal load test." };
   }
-  const lower = text.toLowerCase();
-  const matches = scenario.publicTests.filter((test) => lower.includes(test.name.toLowerCase()) || lower.includes(test.id.toLowerCase()));
+  const named = text
+    .replace(/^(run|simulate)\s+/i, "")
+    .replace(/^the\s+/i, "")
+    .replace(/\s+test$/i, "")
+    .trim()
+    .toLowerCase();
+  const matches = scenario.publicTests.filter((test) => test.name.toLowerCase() === named || test.id.toLowerCase() === named);
   if (matches.length !== 1) {
     return { kind: "clarify", reply: "Name one public test exactly. I will not choose which simulation to run." };
   }
