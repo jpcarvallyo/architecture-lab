@@ -20,6 +20,19 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+const INSPECTOR_WIDTH = 296;
+const MIN_CANVAS_WITH_INSPECTOR = 280;
+const DESKTOP_HANDLES = 16;
+
+/** Keep the canvas usable while the docked inspector is open. Does not change the saved layout. */
+export function layoutForInspector(layout: PaneLayout, viewportWidth: number): PaneLayout {
+  const room = viewportWidth - INSPECTOR_WIDTH - MIN_CANVAS_WITH_INSPECTOR - DESKTOP_HANDLES;
+  if (layout.left + layout.right <= room) return layout;
+  const left = Math.max(160, Math.min(layout.left, room - 180));
+  const right = Math.max(180, room - left);
+  return { ...layout, left, right };
+}
+
 export function clampLayout(layout: PaneLayout, viewport: { width: number; height: number }): PaneLayout {
   const maxSide = Math.max(200, Math.min(Math.floor(viewport.width * 0.4), Math.floor((viewport.width - 320) / 2)));
   const maxBottom = Math.max(160, Math.floor(viewport.height * 0.62));

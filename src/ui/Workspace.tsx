@@ -17,7 +17,7 @@ import { CompanionPanel } from "./CompanionPanel";
 import { EvidenceDock } from "./EvidenceDock";
 import { InspectorPanel } from "./InspectorPanel";
 import { LogoMark } from "./Logo";
-import { clampLayout, DEFAULT_LAYOUT, loadLayout, saveLayout, type PaneLayout } from "./pane-layout";
+import { clampLayout, DEFAULT_LAYOUT, layoutForInspector, loadLayout, saveLayout, type PaneLayout } from "./pane-layout";
 import { RequirementsBrief } from "./RequirementsBrief";
 import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
@@ -101,6 +101,7 @@ export function Workspace() {
   });
   const revision = active?.simulation.architectureRevision ?? store.architecture.revision;
   const evidenceStale = publicResults.length > 0 && freshness !== "current";
+  const shownLayout = desktop && (selected || selectedEdge) ? layoutForInspector(layout, window.innerWidth) : layout;
 
   useEffect(() => {
     saveLayout(layout);
@@ -234,7 +235,7 @@ export function Workspace() {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           className={`min-h-0 flex-col ${mobilePane === "requirements" ? "flex" : "hidden lg:flex"} ${collapsed.requirements ? "" : "lg:w-[var(--left-pane)]"}`}
-          style={{ ["--left-pane"]: `${layout.left}px` } as CSSProperties}
+          style={{ ["--left-pane"]: `${shownLayout.left}px` } as CSSProperties}
         >
           <SectionFrame
             title="Brief"
@@ -323,7 +324,7 @@ export function Workspace() {
         )}
         <div
           className={`min-h-0 ${mobilePane === "assistant" ? "flex" : "hidden lg:flex"} ${collapsed.assistant ? "lg:w-9" : "lg:w-[var(--right-pane)]"}`}
-          style={{ ["--right-pane"]: `${layout.right}px` } as CSSProperties}
+          style={{ ["--right-pane"]: `${shownLayout.right}px` } as CSSProperties}
         >
           {desktop && collapsed.assistant && (
             <div className="flex w-9 flex-col items-center border-l border-border">
