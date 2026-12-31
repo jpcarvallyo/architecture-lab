@@ -1,5 +1,5 @@
 const MARK =
-  "M4 56 22 8H34L44.5 36H60V44H47.5L52 56H42.4L37.9 44H18.1L13.6 56ZM28 17.6 21.1 36H34.9Z";
+  "M20 4H28V26L12 60H3.5L20 24ZM44 4H36V26L52 60H60.5L44 24ZM27.8 36H36.2L40 44H24ZM22.2 48H41.8L47.5 60H16.5Z";
 
 /** The mark alone. Decorative by default: pair it with visible text or give the parent a label. */
 export function LogoMark({ className = "size-5" }: { className?: string }) {
