@@ -15,7 +15,9 @@ The dev server listens on `http://127.0.0.1:4317`.
 
 No cloud account, database server, or LLM API key is required. The offline companion can inspect the current architecture and issue validated commands. Tutor mode can explain placement and recommend a change when you ask. Formal interview mode locks the attempt, withholds design advice, and keeps that lock after a refresh. Abandoning the attempt forks the architecture into an ungraded tutor session. Simulation results come only from the deterministic engine.
 
-An optional model companion can be enabled from the workspace after the local server has `OPENAI_API_KEY`. The key stays on the server. Model use also requires the workspace opt-in. The model receives the scenario, graph, recent decisions, and public simulation evidence. It never writes architecture state or invents authoritative metrics. Hidden tests and reference solutions stay out of an interview companion request.
+The workspace companion works offline and does not need a model key. An optional model route stays closed unless the server can authenticate and authorize the caller. A same-origin browser request and the workspace opt-in checkbox are not authentication. Provider calls also stay off until `COMPANION_PROVIDER_CALLS=authorized`, `COMPANION_ACCESS_TOKEN`, and `COMPANION_ALLOWED_SUBJECTS` are set on the server. The key stays on the server. The model receives the scenario, graph, recent decisions, and public simulation evidence. It never writes architecture state or invents authoritative metrics. Hidden tests and reference solutions stay out of an interview companion request.
+
+`npm run build` followed by `npm start` serves the production app and the companion route on `127.0.0.1`. The static build can run offline without that server. Model requests are limited by body size, rate, concurrency, output tokens, timeout, and daily usage ceilings. These limits are configurable with the `COMPANION_*` environment variables in `server/companion-limits.ts`.
 
 ## Scripts
 
@@ -23,6 +25,7 @@ An optional model companion can be enabled from the workspace after the local se
 - `npm test` runs simulation, command, and grading tests
 - `npm run test:e2e` runs the Playwright interview loop
 - `npm run build` typechecks and builds the static app
+- `npm start` serves the production build and the authenticated companion route on loopback
 
 ## What is included
 

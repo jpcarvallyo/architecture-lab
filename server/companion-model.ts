@@ -1,27 +1,23 @@
-export interface CompanionMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
-}
+import type { CompanionMessage, CompanionModel } from "./companion-handler.ts";
 
-export interface CompanionModel {
-  id: string;
-  complete(messages: CompanionMessage[]): Promise<string>;
-}
+export type { CompanionMessage, CompanionModel };
 
 export function configuredCompanionModel(): CompanionModel | null {
+  if (process.env.COMPANION_PROVIDER_CALLS !== "authorized") return null;
   const key = process.env.OPENAI_API_KEY;
   if (!key) return null;
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
   return {
     id: "openai-compatible",
-    async complete(messages) {
+    async complete(messages: CompanionMessage[], options) {
       const upstream = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${key}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ model, messages }),
+        body: JSON.stringify({ model, messages, max_tokens: options.maxOutputTokens }),
+        signal: options.signal,
       });
       if (!upstream.ok) throw new Error("The model provider did not return an answer.");
       const payload = (await upstream.json()) as { choices?: Array<{ message?: { content?: string } }> };

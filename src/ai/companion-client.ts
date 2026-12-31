@@ -4,8 +4,8 @@ export async function modelCompanionAvailable(): Promise<boolean> {
   try {
     const response = await fetch("/api/companion/status");
     if (!response.ok) return false;
-    const body = (await response.json()) as { configured?: boolean };
-    return Boolean(body.configured);
+    const body = (await response.json()) as { configured?: boolean; authorized?: boolean };
+    return Boolean(body.configured && body.authorized);
   } catch {
     return false;
   }
