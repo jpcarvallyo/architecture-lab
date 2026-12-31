@@ -17,7 +17,13 @@ export type FaultKind =
   | "event-flood"
   | "offline-reconnect"
   | "traffic-burst"
-  | "sustained-overload";
+  | "sustained-overload"
+  | "crash-before-effect"
+  | "crash-after-effect"
+  | "redelivery"
+  | "approval-param-change"
+  | "unauthorized-privileged"
+  | "external-timeout";
 
 export interface Workload {
   name: string;
@@ -107,6 +113,14 @@ export interface SimulationResult {
   lightTenantCompletion: number;
   redeliveredWork: number;
   renderUnits: number;
+  workflowRecovered: number;
+  blindRetries: number;
+  alteredExecutions: number;
+  reauthorizationEnforced: number;
+  unknownOutcomesPreserved: number;
+  safeResolutions: number;
+  workflowFinalState: string;
+  workflowTrace: Array<{ at: number; operationId: string; from: string; to: string; detail: string; kind: "transition" | "observation" }>;
   timeline: TimePoint[];
   nodes: NodeSample[];
   bottleneckNodeId: string | null;

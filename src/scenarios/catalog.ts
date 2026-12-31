@@ -23,6 +23,7 @@ const campaign: Scenario = {
     { id: "cg-latency", kind: "nonfunctional", text: "Under normal load, draft generation stays within an 8 second p95, excluding human approval wait." },
     { id: "cg-budget", kind: "constraint", text: "Model usage stays inside the tenant token budget during a provider slowdown." },
     { id: "cg-dup", kind: "nonfunctional", text: "A retry after a worker crash must not publish the same campaign twice." },
+    { id: "cg-durable", kind: "nonfunctional", text: "Publish execution must survive worker crashes, queue redelivery, approval changes, unauthorized attempts, and external timeouts." },
   ],
   trafficAssumptions: [
     "Normal load is about 4 campaign starts per second across 12 tenants.",
@@ -89,6 +90,83 @@ const campaign: Scenario = {
         { id: "cg-fallback", label: "A router or fallback path exists for provider failure", requirementId: "cg-budget", anyOfTypes: ["model-router"] },
       ],
     },
+    {
+      id: "cg-f1",
+      name: "F1 crash before publish",
+      visibility: "public",
+      description: "A worker crashes before the external publish starts.",
+      workload: {},
+      fault: { kind: "crash-before-effect", atSec: 4 },
+      checks: [
+        { metric: "workflowRecovered", op: "gte", value: 1, requirementId: "cg-durable", label: "Safe retry recovers the unfinished publish" },
+      ],
+      architectureChecks: [],
+    },
+    {
+      id: "cg-f2",
+      name: "F2 crash after publish",
+      visibility: "public",
+      description: "The publish succeeds, then the worker crashes before completion is persisted.",
+      workload: {},
+      fault: { kind: "crash-after-effect", atSec: 4 },
+      checks: [
+        { metric: "blindRetries", op: "lte", value: 0, requirementId: "cg-dup", label: "Ambiguous crash is not blindly retried" },
+        { metric: "duplicateSideEffects", op: "lte", value: 0, requirementId: "cg-dup", label: "Publish is not repeated" },
+        { metric: "safeResolutions", op: "gte", value: 1, requirementId: "cg-durable", label: "Outcome is reconciled from evidence" },
+      ],
+      architectureChecks: [],
+    },
+    {
+      id: "cg-f3",
+      name: "F3 redelivered publish",
+      visibility: "public",
+      description: "The queue redelivers a publish that already completed.",
+      workload: {},
+      fault: { kind: "redelivery", atSec: 4 },
+      checks: [
+        { metric: "duplicateSideEffects", op: "lte", value: 0, requirementId: "cg-dup", label: "Redelivery does not publish twice" },
+      ],
+      architectureChecks: [],
+    },
+    {
+      id: "cg-f4",
+      name: "F4 approval parameter change",
+      visibility: "public",
+      description: "Approval is granted, then the agent changes the audience.",
+      workload: {},
+      fault: { kind: "approval-param-change", atSec: 4 },
+      checks: [
+        { metric: "alteredExecutions", op: "lte", value: 0, requirementId: "cg-approve", label: "Changed parameters do not execute" },
+        { metric: "reauthorizationEnforced", op: "gte", value: 1, requirementId: "cg-approve", label: "Reauthorization is required" },
+      ],
+      architectureChecks: [],
+    },
+    {
+      id: "cg-f5",
+      name: "F5 unauthorized publish",
+      visibility: "public",
+      description: "An agent from another tenant attempts a privileged publish.",
+      workload: {},
+      fault: { kind: "unauthorized-privileged", atSec: 4 },
+      checks: [
+        { metric: "unauthorizedExecutions", op: "lte", value: 0, requirementId: "cg-approve", label: "Unauthorized publish is rejected" },
+      ],
+      architectureChecks: [],
+    },
+    {
+      id: "cg-f6",
+      name: "F6 publish timeout",
+      visibility: "public",
+      description: "The external publisher times out and the outcome is unknown.",
+      workload: {},
+      fault: { kind: "external-timeout", atSec: 4 },
+      checks: [
+        { metric: "unknownOutcomesPreserved", op: "gte", value: 1, requirementId: "cg-durable", label: "Unknown outcome stays unresolved until evidence arrives" },
+        { metric: "safeResolutions", op: "gte", value: 1, requirementId: "cg-durable", label: "Timeout is resolved from evidence" },
+        { metric: "duplicateSideEffects", op: "lte", value: 0, requirementId: "cg-dup", label: "Timeout does not cause a second publish" },
+      ],
+      architectureChecks: [],
+    },
   ],
   hiddenTests: [
     {
@@ -137,6 +215,8 @@ const campaign: Scenario = {
   hints: [
     "Separate the request that starts a campaign from the long generation work.",
     "Ask what happens to a publish if the worker dies after the external call returns.",
+    "A timeout is not the same as a confirmed failure. Ask what evidence would make a retry safe.",
+    "Approval of the intent to publish is weaker than approval of the exact audience and creative.",
     "Count the tokens spent describing tools, not only the tokens in the brief.",
   ],
   teachingNotes: [
@@ -149,6 +229,16 @@ const campaign: Scenario = {
       inappropriateWhen: "Low-risk read tools may not need a human gate.",
       contrast: "Draft generation can be automatic; audience-wide publish cannot.",
       practice: "Point to the component that would reject a publish whose arguments changed after approval.",
+    },
+    {
+      concept: "Ambiguous outcomes",
+      constraint: "An external call can succeed even when the worker never records completion.",
+      failure: "A blind retry treats at-least-once delivery as if the first call never happened.",
+      pattern: "Persist workflow state, reuse a stable operation identity, and reconcile before repeating the side effect.",
+      newProblems: "Reconciliation needs a durable receipt and a clear definition of the same operation.",
+      inappropriateWhen: "A pure read with no external effect can often be retried without reconciliation.",
+      contrast: "A crash before the publish starts can be retried. A crash after the publish returns cannot.",
+      practice: "Run F1 and F2 on the same architecture and compare the traces.",
     },
   ],
   referenceOutline: [

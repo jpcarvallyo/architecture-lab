@@ -2,6 +2,7 @@ import { hasType, nodesOfType } from "../domain/architecture";
 import type { Architecture, ArchitectureNode } from "../domain/types";
 import { createId } from "../domain/ids";
 import { createRng, jitter, percentile } from "./rng";
+import { isWorkflowFault, simulateCampaignWorkflow } from "./workflow";
 import {
   SIMULATION_DISCLAIMER,
   type FaultInjection,
@@ -582,7 +583,7 @@ export function runSimulation(input: SimulationInput): SimulationResult {
   const throughput = completed / duration;
   if (agentic) cost += (agentic.tokenConsumption / 1000) * 0.002;
 
-  return {
+  const result: SimulationResult = {
     id: createId("sim"),
     seed: input.seed,
     architectureRevision: architecture.revision,
@@ -614,6 +615,14 @@ export function runSimulation(input: SimulationInput): SimulationResult {
     lightTenantCompletion: lightTenantScore(architecture, workload, fault),
     redeliveredWork: leaseRedelivery(architecture, fault),
     renderUnits: frontend ? Number((frontend.subscribers * frontend.renderHz).toFixed(1)) : 0,
+    workflowRecovered: 0,
+    blindRetries: 0,
+    alteredExecutions: 0,
+    reauthorizationEnforced: 0,
+    unknownOutcomesPreserved: 0,
+    safeResolutions: 0,
+    workflowFinalState: "",
+    workflowTrace: [],
     timeline,
     nodes: nodeSamples,
     bottleneckNodeId: bottleneckNode?.nodeId ?? null,
@@ -621,6 +630,23 @@ export function runSimulation(input: SimulationInput): SimulationResult {
     notes: [...new Set(notes)],
     disclaimer: SIMULATION_DISCLAIMER,
   };
+
+  if (isWorkflowFault(fault.kind)) {
+    const workflow = simulateCampaignWorkflow(architecture, fault.kind, input.seed);
+    result.duplicateSideEffects = workflow.duplicateSideEffects;
+    result.unauthorizedExecutions = workflow.unauthorizedExecutions;
+    result.workflowRecovered = workflow.recovered;
+    result.blindRetries = workflow.blindRetries;
+    result.alteredExecutions = workflow.alteredExecutions;
+    result.reauthorizationEnforced = workflow.reauthorizationEnforced;
+    result.unknownOutcomesPreserved = workflow.unknownOutcomesPreserved;
+    result.safeResolutions = workflow.safeResolutions;
+    result.workflowFinalState = workflow.finalState;
+    result.workflowTrace = workflow.trace;
+    result.notes = [...new Set([...result.notes, ...workflow.notes])];
+  }
+
+  return result;
 }
 
 function lightTenantScore(architecture: Architecture, workload: Workload, fault: FaultInjection): number {

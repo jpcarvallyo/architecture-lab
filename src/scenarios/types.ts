@@ -21,7 +21,13 @@ export interface MetricCheck {
     | "dataLoss"
     | "queueDepthPeak"
     | "recoverySec"
-    | "lightTenantCompletion";
+    | "lightTenantCompletion"
+    | "workflowRecovered"
+    | "blindRetries"
+    | "alteredExecutions"
+    | "reauthorizationEnforced"
+    | "unknownOutcomesPreserved"
+    | "safeResolutions";
   op: "gte" | "lte";
   value: number;
   requirementId: string;

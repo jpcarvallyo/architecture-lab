@@ -225,6 +225,17 @@ export function Workspace() {
                 <p>Throughput {active.simulation.throughput}/s · p95 {active.simulation.p95Ms} ms · errors {(active.simulation.errorRate * 100).toFixed(1)}% · availability {(active.simulation.availability * 100).toFixed(1)}%</p>
                 <p>Cost estimate ${active.simulation.estimatedCostUsd} · tokens {active.simulation.tokenConsumption} · recovery {active.simulation.recoverySec}s</p>
                 {previous && <p className="text-xs text-muted-foreground">Previous p95 {previous.simulation.p95Ms} ms, errors {(previous.simulation.errorRate * 100).toFixed(1)}%</p>}
+                {active.simulation.workflowTrace.length > 0 && (
+                  <div className="rounded border border-border p-2 text-xs" data-testid="workflow-trace">
+                    <p className="font-medium">Workflow trace · final state {active.simulation.workflowFinalState}</p>
+                    <p>Recovered {active.simulation.workflowRecovered} · blind retries {active.simulation.blindRetries} · duplicate publishes {active.simulation.duplicateSideEffects} · unauthorized executions {active.simulation.unauthorizedExecutions}</p>
+                    <ol className="mt-1 list-decimal space-y-1 pl-4">
+                      {active.simulation.workflowTrace.map((event, index) => (
+                        <li key={`${event.at}-${index}`}>{event.kind === "observation" ? event.detail : `${event.from} → ${event.to}: ${event.detail}`}</li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
                 {active.checks.filter((check) => !check.passed).map((check) => (
                   <div key={check.label} className="rounded border border-red-500/40 p-2 text-xs" data-testid="failed-check">
                     <p>{check.label}</p>

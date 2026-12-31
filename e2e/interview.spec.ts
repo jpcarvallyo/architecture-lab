@@ -66,3 +66,15 @@ test("document processing interview loop survives reload", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Architecture Lab" })).toBeVisible();
   await expect(page.getByText("Completed")).toBeVisible();
 });
+
+test("campaign workflow failure is visible before protections are added", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    indexedDB.deleteDatabase("architecture-lab");
+  });
+  await page.reload();
+  await page.getByTestId("start-campaign-generation").click();
+  await page.getByTestId("run-cg-f5").click();
+  await expect(page.getByTestId("test-outcome")).toContainText("Failed");
+  await expect(page.getByTestId("workflow-trace")).toContainText("unauthorized executions 1");
+});
