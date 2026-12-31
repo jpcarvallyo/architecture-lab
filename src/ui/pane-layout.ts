@@ -7,14 +7,14 @@ export interface PaneLayout {
 }
 
 export const DEFAULT_LAYOUT: PaneLayout = {
-  left: 260,
-  right: 280,
-  bottom: 260,
-  catalog: 240,
-  assistant: 0.5,
+  left: 280,
+  right: 292,
+  bottom: 292,
+  catalog: 228,
+  assistant: 0.46,
 };
 
-const STORAGE_KEY = "architecture-lab-layout";
+const STORAGE_KEY = "architecture-lab-layout-v2";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);

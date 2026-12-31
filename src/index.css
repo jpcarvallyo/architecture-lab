@@ -135,10 +135,28 @@ html, body, #root {
 }
 
 .react-flow__handle {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--background);
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--card);
   background: var(--foreground);
+}
+
+.react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.react-flow__controls-button {
+  border-bottom-color: var(--border);
+  background: var(--card);
+  fill: var(--foreground);
+}
+
+.react-flow__attribution {
+  background: transparent;
+  color: var(--muted-foreground);
 }
 
 .react-flow__connection-path {

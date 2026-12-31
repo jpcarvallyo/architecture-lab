@@ -20,27 +20,29 @@ export function Dashboard() {
   }, [track, difficulty]);
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6">
+    <main className="mx-auto max-w-6xl px-4 py-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Architecture Lab</h1>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Practice system design by building an architecture, applying a simulated workload, and changing the design from the evidence.
+          <h1 className="text-3xl font-semibold tracking-tight">Architecture Lab</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+            Build an architecture, run a simulated workload, and revise the design from the evidence.
           </p>
         </div>
         <Button data-testid="open-sandbox" onClick={() => startSandbox()}>Open sandbox</Button>
       </div>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {(["guided", "tutor", "interview", "sandbox", "drill"] as InterviewMode[]).map((item) => (
-          <Button key={item} size="sm" variant={mode === item ? "default" : "outline"} data-testid={`mode-${item}`} disabled={interviewLocked} onClick={() => setMode(item)}>{item}</Button>
-        ))}
-        <select className="rounded border border-border bg-background px-2 text-sm" value={track} onChange={(event) => setTrack(event.target.value as Track | "all")}>
+      <div className="mt-6 flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-1 rounded-xl bg-muted/60 p-1">
+          {(["guided", "tutor", "interview", "sandbox", "drill"] as InterviewMode[]).map((item) => (
+            <Button key={item} size="sm" variant={mode === item ? "default" : "ghost"} data-testid={`mode-${item}`} disabled={interviewLocked} onClick={() => setMode(item)}>{item}</Button>
+          ))}
+        </div>
+        <select className="h-8 rounded-lg border border-border bg-background px-2 text-sm" value={track} onChange={(event) => setTrack(event.target.value as Track | "all")}>
           <option value="all">All tracks</option>
           <option value="distributed">Distributed Systems</option>
           <option value="agentic">Agentic AI Engineering</option>
           <option value="frontend">Frontend Architecture</option>
         </select>
-        <select className="rounded border border-border bg-background px-2 text-sm" value={difficulty} onChange={(event) => setDifficulty(event.target.value as Difficulty | "all")}>
+        <select className="h-8 rounded-lg border border-border bg-background px-2 text-sm" value={difficulty} onChange={(event) => setDifficulty(event.target.value as Difficulty | "all")}>
           <option value="all">All difficulties</option>
           <option value="foundational">Foundational</option>
           <option value="intermediate">Intermediate</option>
@@ -54,19 +56,19 @@ export function Dashboard() {
           <Button className="ml-2" size="sm" variant="outline" onClick={() => setView("workspace")}>Return to attempt</Button>
         </p>
       )}
-      <div className="mt-4 grid gap-3 md:grid-cols-3">
+      <div className="mt-6 grid gap-4 md:grid-cols-3">
         {rows.map((scenario) => {
           const history = attempts.filter((attempt) => attempt.scenarioId === scenario.id);
           const best = history.reduce((max, attempt) => Math.max(max, attempt.bestScore ?? 0), 0);
           const complete = history.some((attempt) => attempt.completedAt);
           return (
-            <article key={scenario.id} className="rounded-lg border border-border bg-card p-4">
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">{scenario.track} · {scenario.difficulty}</p>
-              <h2 className="mt-1 text-lg font-medium">{scenario.title}</h2>
-              <p className="mt-2 text-sm text-muted-foreground">{scenario.summary}</p>
-              <p className="mt-2 text-xs text-muted-foreground">{scenario.durationMin} min · {scenario.patterns.join(", ")}</p>
+            <article key={scenario.id} className="flex flex-col rounded-2xl border border-border/80 bg-card p-5">
+              <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{scenario.track} · {scenario.difficulty}</p>
+              <h2 className="mt-2 text-lg font-medium tracking-tight">{scenario.title}</h2>
+              <p className="mt-2 flex-1 text-sm leading-6 text-muted-foreground">{scenario.summary}</p>
+              <p className="mt-3 text-xs text-muted-foreground">{scenario.durationMin} min · {scenario.patterns.join(", ")}</p>
               <p className="mt-1 text-xs">{complete ? `Completed · best ${best}` : history.length ? "In progress" : "Not started"}</p>
-              <Button className="mt-3" data-testid={`start-${scenario.id}`} onClick={() => void startScenario(scenario.id, mode === "sandbox" ? "guided" : mode)}>
+              <Button className="mt-4 self-start" data-testid={`start-${scenario.id}`} onClick={() => void startScenario(scenario.id, mode === "sandbox" ? "guided" : mode)}>
                 Start
               </Button>
             </article>

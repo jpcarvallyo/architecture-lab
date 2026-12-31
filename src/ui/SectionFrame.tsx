@@ -29,7 +29,8 @@ export function SectionFrame({
     return (
       <button
         type="button"
-        className="hidden w-8 shrink-0 items-center justify-center border-border bg-background px-1 text-[11px] text-muted-foreground hover:bg-muted lg:flex"
+        aria-label={title}
+        className="hidden w-9 shrink-0 items-center justify-center border-border/70 bg-card/40 px-1 text-[10px] tracking-wide text-muted-foreground hover:bg-muted hover:text-foreground lg:flex"
         style={{ writingMode: "vertical-rl" }}
         aria-expanded={false}
         onClick={onToggle}
@@ -42,11 +43,11 @@ export function SectionFrame({
   return (
     <section
       data-testid={testId}
-      className={`min-h-0 min-w-0 flex-col bg-background ${mobileVisible ? "flex" : "hidden lg:flex"} ${className}`}
+      className={`min-h-0 min-w-0 flex-col bg-card/30 ${mobileVisible ? "flex" : "hidden lg:flex"} ${className}`}
       style={style}
     >
-      <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">
-        <h2 className="text-sm font-semibold">{title}</h2>
+      <header className="flex h-9 items-center justify-between gap-2 px-3">
+        <h2 className="text-xs font-medium tracking-wide text-muted-foreground">{title}</h2>
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger
@@ -56,13 +57,13 @@ export function SectionFrame({
               className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
               onClick={onToggle}
             >
-              <PanelLeftClose className="size-4" aria-hidden />
+              <PanelLeftClose className="size-3.5" aria-hidden />
             </TooltipTrigger>
             <TooltipContent>Collapse</TooltipContent>
           </Tooltip>
         </TooltipProvider>
       </header>
-      <div className={`min-h-0 flex-1 ${flush ? "overflow-hidden" : "overflow-auto p-3"}`}>{children}</div>
+      <div className={`min-h-0 flex-1 ${flush ? "overflow-hidden" : "overflow-auto px-3 pb-3"}`}>{children}</div>
     </section>
   );
 }

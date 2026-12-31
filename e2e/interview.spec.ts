@@ -141,6 +141,7 @@ test("workspace sections resize and collapse", async ({ page }) => {
   await page.evaluate(async () => {
     indexedDB.deleteDatabase("architecture-lab");
     localStorage.removeItem("architecture-lab-layout");
+    localStorage.removeItem("architecture-lab-layout-v2");
   });
   await page.reload();
   await page.getByTestId("start-document-processing").click();

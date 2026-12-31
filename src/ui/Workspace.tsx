@@ -73,28 +73,27 @@ export function Workspace() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-49px)] min-h-0 flex-col bg-background text-foreground">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-sm">
-        <Button size="sm" variant="ghost" onClick={() => store.setView("dashboard")}>Dashboard</Button>
-        <strong>{scenario?.title ?? "Sandbox"}</strong>
-        <span className="text-muted-foreground" data-testid="session-mode">{store.interviewLocked ? "interview locked" : store.reviewUnlocked ? "review" : store.mode}</span>
+    <div className="flex h-[calc(100dvh-49px)] min-h-0 flex-col bg-background text-foreground">
+      <div className="flex flex-col gap-1 border-b border-border/80 px-3 py-2 sm:flex-row sm:items-center sm:gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button size="sm" variant="ghost" onClick={() => store.setView("dashboard")}>Dashboard</Button>
+          <strong className="min-w-0 truncate text-sm font-medium" title={scenario?.title ?? "Sandbox"}>{scenario?.title ?? "Sandbox"}</strong>
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="session-mode">{store.interviewLocked ? "interview locked" : store.reviewUnlocked ? "review" : store.mode}</span>
+        </div>
         {store.interviewLocked && (
           <Button size="sm" variant="outline" data-testid="abandon-to-tutor" onClick={() => void store.abandonToTutor()}>
             Abandon and open tutor
           </Button>
         )}
-        <span className="text-muted-foreground">rev {store.architecture.revision}</span>
-        <Button size="sm" variant="outline" onClick={() => store.undo()}>Undo</Button>
-        <Button size="sm" variant="outline" onClick={() => store.redo()}>Redo</Button>
-        {(["catalog", "requirements", "inspector", "assistant", "simulation"] as const).map((panel) => (
-          <Button key={panel} size="sm" variant="outline" className="hidden lg:inline-flex" onClick={() => store.togglePanel(panel)}>
-            {collapsed[panel] ? `Show ${panel}` : panel}
-          </Button>
-        ))}
+        <div className="flex items-center gap-1 sm:ml-auto">
+          <span className="mr-1 hidden text-[11px] text-muted-foreground sm:inline">rev {store.architecture.revision}</span>
+          <Button size="sm" variant="ghost" onClick={() => store.undo()}>Undo</Button>
+          <Button size="sm" variant="ghost" onClick={() => store.redo()}>Redo</Button>
+        </div>
       </div>
-      <div className="flex gap-1 overflow-auto border-b border-border px-2 py-1 lg:hidden">
+      <div className="flex gap-1 overflow-x-auto border-b border-border/80 px-2 py-1 lg:hidden">
         {(["catalog", "requirements", "canvas", "inspector", "assistant", "simulation"] as const).map((pane) => (
-          <Button key={pane} size="sm" variant={mobilePane === pane ? "default" : "outline"} onClick={() => setMobilePane(pane)}>
+          <Button key={pane} size="sm" variant={mobilePane === pane ? "default" : "ghost"} onClick={() => setMobilePane(pane)}>
             {pane}
           </Button>
         ))}
@@ -122,7 +121,7 @@ export function Workspace() {
                       key={entry.type}
                       type="button"
                       data-testid={`add-${entry.type}`}
-                      className="block w-full rounded border border-border px-2 py-1 text-left text-xs hover:bg-muted"
+                      className="block w-full rounded-lg px-2 py-1.5 text-left text-sm text-foreground/90 hover:bg-muted"
                       onClick={() => store.dispatch({ type: "add_component", componentType: entry.type })}
                     >
                       {entry.label}
@@ -152,16 +151,19 @@ export function Workspace() {
             >
               {scenario ? (
                 <>
-                  <p className="text-sm text-muted-foreground">{scenario.summary}</p>
-                  <ul className="mt-3 list-disc space-y-1 pl-4 text-sm">
+                  <p className="text-sm leading-6 text-muted-foreground">{scenario.summary}</p>
+                  <ul className="mt-4 space-y-2 text-sm leading-5">
                     {scenario.customerObjectives.map((item) => <li key={item}>{item}</li>)}
                   </ul>
-                  <ul className="mt-3 space-y-2 text-sm">
+                  <ul className="mt-4 space-y-3">
                     {scenario.requirements.map((requirement) => (
-                      <li key={requirement.id}><span className="text-muted-foreground">{requirement.kind}: </span>{requirement.text}</li>
+                      <li key={requirement.id} className="text-sm leading-5">
+                        <span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">{requirement.kind}</span>
+                        {requirement.text}
+                      </li>
                     ))}
                   </ul>
-                  <p className="mt-3 text-xs text-muted-foreground">{scenario.budget}</p>
+                  <p className="mt-4 text-xs leading-5 text-muted-foreground">{scenario.budget}</p>
                   {(store.mode === "guided" || store.mode === "tutor" || store.reviewUnlocked) && (
                     <div className="mt-3">
                       <Button size="sm" variant="outline" onClick={() => store.revealHint()}>Hint</Button>
@@ -230,30 +232,38 @@ export function Workspace() {
                 className="flex h-full min-h-0 flex-col p-3"
                 style={{ width: collapsed.simulation ? "100%" : undefined }}
               >
-                <p className="text-xs text-muted-foreground">
-                  {store.interviewLocked
-                    ? "Interviewer. Clarifies the prompt, asks questions, and runs only the changes and simulations you request."
-                    : "Tutor. It can inspect this architecture and explain the current placement."}
-                  {" "}Offline commands stay available. The model cannot change the architecture or the simulation results.
-                </p>
-                <label className="mt-2 flex items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    data-testid="model-opt-in"
-                    checked={store.modelOptIn}
-                    disabled={!modelConfigured}
-                    onChange={(event) => store.setModelOptIn(event.target.checked)}
-                  />
-                  {modelConfigured ? "Use the configured model for companion replies" : "Model companion is not configured. Offline replies stay in use."}
-                </label>
-                <div className="mt-2 min-h-0 flex-1 space-y-2 overflow-auto text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    {store.interviewLocked ? "Interviewer" : "Tutor"}
+                  </p>
+                  <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      data-testid="model-opt-in"
+                      checked={store.modelOptIn}
+                      disabled={!modelConfigured}
+                      onChange={(event) => store.setModelOptIn(event.target.checked)}
+                    />
+                    {modelConfigured ? "Model replies" : "Offline"}
+                  </label>
+                </div>
+                <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-auto">
+                  {store.conversation.length === 0 && (
+                    <p className="text-sm leading-6 text-muted-foreground">
+                      {store.interviewLocked
+                        ? "Ask about the prompt, or name a change you want made."
+                        : "Ask whether this placement fits the requirement."}
+                    </p>
+                  )}
                   {store.conversation.map((turn, index) => (
-                    <p key={`${turn.role}-${index}`}><span className="text-muted-foreground">{turn.role}: </span>{turn.text}</p>
+                    <div key={`${turn.role}-${index}`} className={`max-w-[92%] rounded-2xl px-3 py-2 text-sm leading-5 ${turn.role === "user" ? "ml-auto bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
+                      {turn.text}
+                    </div>
                   ))}
                   <div ref={conversationEnd} />
                 </div>
                 <form
-                  className="mt-2 flex gap-2"
+                  className="mt-3 flex gap-2"
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (!message.trim()) return;
@@ -261,7 +271,7 @@ export function Workspace() {
                     setMessage("");
                   }}
                 >
-                  <Input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Add a queue between the API and workers" data-testid="assistant-input" />
+                  <Input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Ask about this design" data-testid="assistant-input" />
                   <Button type="submit">Send</Button>
                 </form>
               </div>
@@ -288,7 +298,7 @@ export function Workspace() {
               onToggle={() => store.togglePanel("simulation")}
               className="min-h-0 min-w-0 flex-1"
             >
-              <p className="text-xs text-amber-500">Simulated traffic, failures, cost, and time. Not a real deployment.</p>
+              <p className="text-[11px] text-muted-foreground">Simulated workload. These numbers are teaching estimates.</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {(scenario?.publicTests ?? []).map((test) => (
                   <Button key={test.id} size="sm" variant="outline" data-testid={`run-${test.id}`} onClick={() => store.runTest(test.id)}>
@@ -300,10 +310,15 @@ export function Workspace() {
                 ))}
               </div>
               {active && (
-                <div className="mt-3 space-y-2 text-sm">
-                  <p data-testid="test-outcome">{active.passed ? "Passed" : "Failed"}: {active.name}</p>
-                  <p>Throughput {active.simulation.throughput}/s · p95 {active.simulation.p95Ms} ms · errors {(active.simulation.errorRate * 100).toFixed(1)}% · availability {(active.simulation.availability * 100).toFixed(1)}%</p>
-                  <p>Cost estimate ${active.simulation.estimatedCostUsd} · tokens {active.simulation.tokenConsumption} · recovery {active.simulation.recoverySec}s</p>
+                <div className="mt-3 space-y-3 text-sm">
+                  <p className={`text-sm font-medium ${active.passed ? "text-emerald-500" : "text-red-400"}`} data-testid="test-outcome">{active.passed ? "Passed" : "Failed"}: {active.name}</p>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <p className="rounded-lg bg-muted/70 px-2 py-1.5">Throughput {active.simulation.throughput}/s</p>
+                    <p className="rounded-lg bg-muted/70 px-2 py-1.5">p95 {active.simulation.p95Ms} ms</p>
+                    <p className="rounded-lg bg-muted/70 px-2 py-1.5">Errors {(active.simulation.errorRate * 100).toFixed(1)}%</p>
+                    <p className="rounded-lg bg-muted/70 px-2 py-1.5">Availability {(active.simulation.availability * 100).toFixed(1)}%</p>
+                  </div>
+                  <p className="text-xs text-muted-foreground">Cost ${active.simulation.estimatedCostUsd} · tokens {active.simulation.tokenConsumption} · recovery {active.simulation.recoverySec}s</p>
                   {previous && <p className="text-xs text-muted-foreground">Previous p95 {previous.simulation.p95Ms} ms, errors {(previous.simulation.errorRate * 100).toFixed(1)}%</p>}
                   {active.simulation.workflowTrace.length > 0 && (
                     <div className="rounded border border-border p-2 text-xs" data-testid="workflow-trace">
@@ -317,13 +332,13 @@ export function Workspace() {
                     </div>
                   )}
                   {active.checks.filter((check) => !check.passed).map((check) => (
-                    <div key={check.label} className="rounded border border-red-500/40 p-2 text-xs" data-testid="failed-check">
+                    <div key={check.label} className="rounded-lg bg-red-500/10 p-2.5 text-xs leading-5" data-testid="failed-check">
                       <p>{check.label}</p>
                       <p>Expected {check.expected}. Actual {check.actual}.</p>
                       <p>Origin: {check.originLabel ?? "path"}. {check.consequence}</p>
                     </div>
                   ))}
-                  <div className="h-32">
+                  <div className="h-20">
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart data={active.simulation.timeline}>
                         <XAxis dataKey="t" hide />
@@ -434,19 +449,21 @@ export function Workspace() {
                 <Button size="sm" variant="destructive" onClick={() => store.dispatch({ type: "disconnect_components", edgeId: selectedEdge.id })}>Disconnect</Button>
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">Select a component or connection.</p>
+              <p className="text-sm leading-6 text-muted-foreground">Select a component to edit its capacity, or a connection to change how it runs.</p>
             )}
-            <Button
-              className="mt-3"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                const ids = store.architecture.nodes.slice(0, 2).map((node) => node.id);
-                if (ids.length === 2) store.dispatch({ type: "group_components", nodeIds: ids, label: "Group" });
-              }}
-            >
-              Group first two
-            </Button>
+            {store.architecture.nodes.length >= 2 && (
+              <Button
+                className="mt-4"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  const ids = store.architecture.nodes.slice(0, 2).map((node) => node.id);
+                  if (ids.length === 2) store.dispatch({ type: "group_components", nodeIds: ids, label: "Group" });
+                }}
+              >
+                Group first two
+              </Button>
+            )}
           </SectionFrame>
         </div>
       </div>

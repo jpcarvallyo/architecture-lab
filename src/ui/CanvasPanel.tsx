@@ -44,7 +44,7 @@ function CanvasInner() {
   const edgeCount = architecture.edges.length;
 
   useEffect(() => {
-    const timer = window.setTimeout(() => fitView({ padding: 0.4, duration: 200 }), 120);
+    const timer = window.setTimeout(() => fitView({ padding: 0.16, duration: 200, maxZoom: 1, minZoom: 0.9 }), 120);
     return () => window.clearTimeout(timer);
   }, [edgeCount, fitView, nodeCount]);
 
@@ -64,13 +64,8 @@ function CanvasInner() {
             componentType: node.type,
             health: sample?.health ?? "idle",
             metrics: sample
-              ? [
-                  `${node.config.replicas} replicas`,
-                  `${Math.round(sample.utilization * 100)}% util`,
-                  `${sample.queueDepth} queued`,
-                  `${sample.latencyMs} ms`,
-                ]
-              : [`${node.config.replicas} replicas`, node.trustZone],
+              ? [`${Math.round(sample.utilization * 100)}% util`, `${sample.latencyMs} ms`]
+              : [`${node.config.replicas} ${node.config.replicas === 1 ? "replica" : "replicas"}`],
           },
         };
       }),
@@ -83,7 +78,7 @@ function CanvasInner() {
         id: edge.id,
         source: edge.source,
         target: edge.target,
-        label: edge.label || (edge.boundary !== "none" ? edge.boundary : edge.kind),
+        label: edge.label || (edge.boundary !== "none" ? edge.boundary : undefined),
         animated: Boolean(active),
         style: {
           stroke: edge.kind === "async" ? "#38bdf8" : "#e4e4e7",
@@ -111,20 +106,20 @@ function CanvasInner() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 border-b border-border px-2 py-1">
+      <div className="flex items-center gap-2 px-3 pb-2">
         <Button
           size="sm"
-          variant={connectFromId ? "default" : "outline"}
+          variant={connectFromId ? "default" : "ghost"}
           data-testid="connect-mode"
           onClick={() => beginConnect(connectFromId ? null : selectedNodeId)}
         >
           {connectFromId ? "Connecting…" : "Connect"}
         </Button>
-        <Button size="sm" variant="outline" data-testid="fit-canvas" onClick={() => fitView({ padding: 0.2 })}>
+        <Button size="sm" variant="ghost" data-testid="fit-canvas" onClick={() => fitView({ padding: 0.16, maxZoom: 1, minZoom: 0.9 })}>
           Fit
         </Button>
-        <span className="text-xs text-muted-foreground" data-testid="connect-notice">
-          {notice ?? "Drag from a right handle to a left handle. Solid edges are synchronous. Dashed edges cross a boundary. Blue edges are asynchronous."}
+        <span className={`truncate text-xs ${notice ? "text-amber-500" : "text-muted-foreground"}`} data-testid="connect-notice">
+          {notice ?? "Drag a handle onto another component to connect."}
         </span>
       </div>
       <div className="min-h-0 flex-1" data-testid="architecture-canvas">
@@ -133,6 +128,8 @@ function CanvasInner() {
           edges={edges}
           nodeTypes={nodeTypes}
           fitView
+          minZoom={0.9}
+          maxZoom={1.25}
           nodesConnectable
           connectionRadius={28}
           connectionLineComponent={ConnectionPickWhip}
@@ -160,7 +157,7 @@ function CanvasInner() {
             dispatch({ type: "move_component", nodeId: node.id, position: node.position });
           }}
         >
-          <Background />
+          <Background gap={22} size={1} color="color-mix(in oklch, var(--foreground) 12%, transparent)" />
           <Controls />
         </ReactFlow>
       </div>

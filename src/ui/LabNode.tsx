@@ -10,28 +10,28 @@ export interface LabNodeData extends Record<string, unknown> {
 
 export type LabFlowNode = Node<LabNodeData, "lab">;
 
-const HEALTH_CLASS: Record<LabNodeData["health"], string> = {
-  idle: "border-border",
-  healthy: "border-emerald-500",
-  warn: "border-amber-400",
-  saturated: "border-red-500",
-  unavailable: "border-zinc-500 opacity-70",
+const HEALTH_DOT: Record<LabNodeData["health"], string> = {
+  idle: "bg-muted-foreground/50",
+  healthy: "bg-emerald-400",
+  warn: "bg-amber-400",
+  saturated: "bg-red-400",
+  unavailable: "bg-zinc-500",
 };
 
 export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
   return (
     <div
-      className={`min-w-44 rounded-md border bg-card px-3 py-2 text-left shadow-sm ${HEALTH_CLASS[data.health]} ${selected ? "ring-2 ring-primary" : ""}`}
+      className={`w-44 rounded-xl border bg-card px-3 py-2.5 text-left shadow-sm ${selected ? "border-foreground/40 ring-2 ring-foreground/15" : "border-border"} ${data.health === "unavailable" ? "opacity-70" : ""}`}
       data-testid={`node-${data.label}`}
     >
       <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{data.componentType}</div>
-      <div className="text-sm font-medium text-card-foreground">{data.label}</div>
-      <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-muted-foreground">
-        {data.metrics.map((metric) => (
-          <li key={metric}>{metric}</li>
-        ))}
-      </ul>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-medium leading-5 text-card-foreground">{data.label}</div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">{data.metrics.slice(0, 2).join(" · ")}</div>
+        </div>
+        <span className={`mt-1 size-2 shrink-0 rounded-full ${HEALTH_DOT[data.health]}`} aria-label={data.health} />
+      </div>
       <Handle type="source" position={Position.Right} data-testid={`handle-source-${data.label}`} />
     </div>
   );

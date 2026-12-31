@@ -61,15 +61,16 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="flex h-12 items-center justify-between border-b border-border px-3">
-        <button type="button" className="text-sm font-semibold" onClick={() => setView("dashboard")}>Architecture Lab</button>
-        <div className="flex gap-2">
+      <header className="flex h-12 items-center justify-between gap-3 border-b border-border/80 px-4">
+        <button type="button" className="shrink-0 text-sm font-medium tracking-tight" onClick={() => setView("dashboard")}>Architecture Lab</button>
+        <div className="flex shrink-0 items-center gap-1">
           <Button size="sm" variant="ghost" onClick={() => setView("progress")}>Progress</Button>
-          <Button size="sm" variant="ghost" onClick={() => setView("concepts")}>Concepts</Button>
+          <Button size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => setView("concepts")}>Concepts</Button>
           <Button size="sm" variant="ghost" data-testid="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
             {theme === "dark" ? "Light" : "Dark"}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setPaletteOpen(true)}>Commands</Button>
+          <Button size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => setPaletteOpen(true)}>Commands</Button>
+          <Button size="sm" variant="ghost" className="sm:hidden" onClick={() => setPaletteOpen(true)}>Menu</Button>
         </div>
       </header>
       {view === "dashboard" && <Dashboard />}
