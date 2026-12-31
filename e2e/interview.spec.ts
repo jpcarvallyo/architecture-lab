@@ -217,6 +217,18 @@ test("tutor and locked interview companions stay distinct across reload", async 
   await expect(page.getByTestId("assistant-panel")).toContainText("Recommendation:");
 });
 
+test("header hides Commands and Command-K still opens the palette", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Commands", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Progress", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Concepts", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+K");
+  await expect(page.getByPlaceholder("Jump to a view or undo")).toBeVisible();
+  await page.getByPlaceholder("Jump to a view or undo").fill("Progress");
+  await page.getByRole("option", { name: "Progress" }).click();
+  await expect(page.getByRole("heading", { name: "Progress" })).toBeVisible();
+});
+
 test("campaign workflow failure is visible before protections are added", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {

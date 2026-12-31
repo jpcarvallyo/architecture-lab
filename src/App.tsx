@@ -69,7 +69,6 @@ export default function App() {
           <Button size="sm" variant="ghost" data-testid="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
             {theme === "dark" ? "Light" : "Dark"}
           </Button>
-          <Button size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => setPaletteOpen(true)}>Commands</Button>
           <Button size="sm" variant="ghost" className="sm:hidden" onClick={() => setPaletteOpen(true)}>Menu</Button>
         </div>
       </header>
