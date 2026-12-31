@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import {
+  formatObservedRate,
+  gaugeFill,
+  nodeAccessibleName,
+  nodeMetric,
+  nodeTone,
+  queueSlots,
+  replicaLabel,
+  replicaStackCount,
+  zoomBand,
+} from "./node-display";
+
+describe("node display", () => {
+  it("maps zoom to a detail band", () => {
+    expect(zoomBand(1)).toBe("full");
+    expect(zoomBand(0.75)).toBe("full");
+    expect(zoomBand(0.74)).toBe("compact");
+    expect(zoomBand(0.45)).toBe("compact");
+    expect(zoomBand(0.44)).toBe("block");
+  });
+
+  it("shows replicas before a run and load after a healthy sample", () => {
+    expect(nodeMetric({
+      componentType: "worker",
+      replicas: 4,
+      health: "idle",
+      utilization: null,
+      throughput: null,
+      queueDepth: null,
+    })).toBe("4 replicas");
+    expect(nodeMetric({
+      componentType: "worker",
+      replicas: 4,
+      health: "warn",
+      utilization: 0.91,
+      throughput: 480,
+      queueDepth: 12,
+    })).toBe("91% load");
+  });
+
+  it("labels saturated throughput as an observed rate, not capacity", () => {
+    expect(nodeMetric({
+      componentType: "worker",
+      replicas: 2,
+      health: "saturated",
+      utilization: 1.4,
+      throughput: 500,
+      queueDepth: 40,
+    })).toBe("500/s");
+    expect(formatObservedRate(898.85)).toBe("898.85/s");
+    expect(nodeTone("saturated")).toBe("load");
+  });
+
+  it("shows waiting work only for queues", () => {
+    expect(nodeMetric({
+      componentType: "message-queue",
+      replicas: 1,
+      health: "saturated",
+      utilization: 1.2,
+      throughput: 500,
+      queueDepth: 7976.9,
+    })).toBe("7,977 waiting");
+    expect(queueSlots(7976.9)).toBe(8);
+    expect(queueSlots(0)).toBe(0);
+  });
+
+  it("describes down nodes and replica marks", () => {
+    expect(nodeMetric({
+      componentType: "worker",
+      replicas: 2,
+      health: "unavailable",
+      utilization: 0,
+      throughput: 0,
+      queueDepth: 0,
+    })).toBe("down");
+    expect(replicaLabel(1)).toBeNull();
+    expect(replicaLabel(4)).toBe("×4");
+    expect(replicaStackCount(4)).toBe(3);
+    expect(gaugeFill(0.91)).toBeCloseTo(0.455);
+    expect(gaugeFill(3)).toBe(1);
+    expect(nodeAccessibleName("Document worker", "saturated", "500/s")).toBe("Document worker, over capacity, 500/s");
+  });
+});

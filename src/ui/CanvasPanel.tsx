@@ -6,18 +6,21 @@ import {
   ReactFlowProvider,
   useReactFlow,
   type Connection,
-  type Edge,
+  type EdgeTypes,
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
+import { catalogEntry } from "../domain/catalog";
 import { connectionError } from "../domain/connections";
 import { useLabStore } from "../store/lab-store";
 import { AddComponentDialog } from "./AddComponentDialog";
 import { ConnectionPickWhip } from "./ConnectionPickWhip";
+import { LabEdge, type LabFlowEdge } from "./LabEdge";
 import { LabNode, type LabFlowNode } from "./LabNode";
 
 const nodeTypes: NodeTypes = { lab: LabNode };
+const edgeTypes: EdgeTypes = { lab: LabEdge };
 const FIT_VIEW = { padding: "16%", maxZoom: 1, minZoom: 0.35 } as const;
 
 function pairError(sourceId: string | null | undefined, targetId: string | null | undefined): string | null {
@@ -86,32 +89,30 @@ function CanvasInner() {
           data: {
             label: node.label,
             componentType: node.type,
+            family: catalogEntry(node.type).family,
+            replicas: node.config.replicas,
             health: sample?.health ?? "idle",
+            utilization: sample?.utilization ?? null,
+            throughput: sample?.throughput ?? null,
+            queueDepth: sample?.queueDepth ?? null,
             mark,
-            metrics: sample
-              ? [`${Math.round(sample.utilization * 100)}% util`, `${sample.latencyMs} ms`]
-              : [`${node.config.replicas} ${node.config.replicas === 1 ? "replica" : "replicas"}`],
           },
         };
       }),
     [architecture.nodes, active, selectedNodeId, latest],
   );
 
-  const edges: Edge[] = useMemo(
+  const edges: LabFlowEdge[] = useMemo(
     () =>
       architecture.edges.map((edge) => ({
         id: edge.id,
+        type: "lab",
         source: edge.source,
         target: edge.target,
-        label: edge.label || (edge.boundary !== "none" ? edge.boundary : undefined),
-        animated: Boolean(active),
-        style: {
-          stroke: edge.kind === "async" ? "#38bdf8" : "#e4e4e7",
-          strokeWidth: 2,
-          strokeDasharray: edge.boundary === "none" ? undefined : "6 4",
-        },
+        label: edge.label || undefined,
+        data: { kind: edge.kind, boundary: edge.boundary },
       })),
-    [architecture.edges, active],
+    [architecture.edges],
   );
 
   const connectPair = (sourceId: string, targetId: string) => {
@@ -165,6 +166,7 @@ function CanvasInner() {
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           fitView
           minZoom={0.35}
           maxZoom={1.25}
