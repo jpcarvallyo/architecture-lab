@@ -1,14 +1,16 @@
-import { useEffect, useRef, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { GUESS_MAX_SECONDS, paintGuess, type GuessSample } from "../../learning/guess";
+import { chartAxisMarks, CHART_HEIGHT } from "./chart-axis";
 
 const WIDTH = 600;
-const HEIGHT = 300;
+const HEIGHT = CHART_HEIGHT;
 
 export function WaitChart({
   guess,
   actual,
   playhead,
   maxWait,
+  longestWait,
   drawable,
   showGoal,
   overGoal,
@@ -19,6 +21,7 @@ export function WaitChart({
   actual?: number[] | null;
   playhead?: number;
   maxWait: number;
+  longestWait: number;
   drawable: boolean;
   showGoal: boolean;
   overGoal: boolean;
@@ -29,9 +32,13 @@ export function WaitChart({
   const firstStroke = useRef(guess === null);
   const samples = useRef<GuessSample[]>([]);
   const draft = useRef<number[] | null>(guess);
+  const [liveGuess, setLiveGuess] = useState<number[] | null>(guess);
 
   useEffect(() => {
-    if (!drawing.current) draft.current = guess;
+    if (!drawing.current) {
+      draft.current = guess;
+      setLiveGuess(guess);
+    }
   }, [guess]);
 
   const toPoint = (event: PointerEvent<HTMLDivElement>): GuessSample => {
@@ -41,10 +48,23 @@ export function WaitChart({
     return { second: x * 60, wait: (1 - y) * maxWait };
   };
 
-  const commit = (next: number[]) => {
+  const paint = (next: number[]) => {
     draft.current = next;
-    onGuess?.(next);
+    setLiveGuess(next);
   };
+
+  const finishStroke = () => {
+    if (!drawing.current) return;
+    drawing.current = false;
+    if (draft.current) onGuess?.(draft.current);
+  };
+
+  const shownGuess = liveGuess;
+  const marks = chartAxisMarks({
+    mode: showGoal ? "fix" : "predict",
+    maxWait,
+    longestWait,
+  });
 
   return (
     <div className="flex flex-col gap-2">
@@ -61,19 +81,26 @@ export function WaitChart({
             drawing.current = true;
             samples.current = [toPoint(event)];
             firstStroke.current = draft.current === null;
-            commit(paintGuess(draft.current, samples.current, firstStroke.current));
+            paint(paintGuess(draft.current, samples.current, firstStroke.current));
           } : undefined}
           onPointerMove={drawable ? (event) => {
             if (!drawing.current) return;
             samples.current.push(toPoint(event));
-            commit(paintGuess(draft.current, samples.current, firstStroke.current));
+            paint(paintGuess(draft.current, samples.current, firstStroke.current));
           } : undefined}
-          onPointerUp={drawable ? () => {
-            drawing.current = false;
-          } : undefined}
+          onPointerUp={drawable ? finishStroke : undefined}
+          onPointerCancel={drawable ? finishStroke : undefined}
         >
           <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full fill-none">
-            <path d={`M0 ${HEIGHT * 0.6}H${WIDTH}M0 ${HEIGHT * 0.2}H${WIDTH}`} className="stroke-border" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            {marks.filter((mark) => mark.gridline).map((mark) => (
+              <path
+                key={`grid-${mark.wait}`}
+                d={`M0 ${yFor(mark.wait, maxWait)}H${WIDTH}`}
+                className="stroke-border"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
             {showGoal && (
               <path
                 d={`M0 ${yFor(2, maxWait)}H${WIDTH}`}
@@ -83,21 +110,26 @@ export function WaitChart({
                 vectorEffect="non-scaling-stroke"
               />
             )}
-            {guess && <path d={linePath(guess, maxWait, 60)} className="stroke-proposal" strokeWidth="3" strokeDasharray={actual ? "6 5" : undefined} vectorEffect="non-scaling-stroke" />}
+            {shownGuess && <path d={linePath(shownGuess, maxWait, 60)} className="stroke-proposal" strokeWidth="3" strokeDasharray={actual ? "6 5" : undefined} vectorEffect="non-scaling-stroke" />}
             {actual && <path d={linePath(actual, maxWait, playhead ?? 60)} className={overGoal ? "stroke-load" : "stroke-foreground"} strokeWidth="3" vectorEffect="non-scaling-stroke" />}
           </svg>
-          {drawable && !guess && (
+          {drawable && !shownGuess && (
             <span className="pointer-events-none absolute left-1/2 top-[46%] -translate-x-1/2 -translate-y-1/2 text-[15px] text-muted-foreground">
               Press and drag from left to right
             </span>
           )}
         </div>
-        <span className="absolute top-[60%] right-[calc(100%+8px)] -translate-y-1/2 font-mono text-xs whitespace-nowrap text-muted-foreground">
-          {axisLabel(maxWait * 0.4)}
-        </span>
-        <span className="absolute top-[20%] right-[calc(100%+8px)] -translate-y-1/2 font-mono text-xs whitespace-nowrap text-muted-foreground">
-          {axisLabel(maxWait * 0.8)}
-        </span>
+        {marks.map((mark) => (
+          <span
+            key={`${mark.wait}-${mark.label}`}
+            data-testid="chart-axis-label"
+            data-wait={String(mark.wait)}
+            className="absolute right-[calc(100%+8px)] -translate-y-1/2 font-mono text-xs whitespace-nowrap text-muted-foreground"
+            style={{ top: `${mark.topPercent}%` }}
+          >
+            {mark.label}
+          </span>
+        ))}
       </div>
       <div className="ml-[52px] flex justify-between font-mono text-xs text-muted-foreground">
         <span>now</span>
@@ -119,11 +151,6 @@ function linePath(values: number[], maxWait: number, until: number): string {
     const y = yFor(wait, maxWait);
     return `${index === 0 ? "M" : "L"}${x} ${y}`;
   }).join(" ");
-}
-
-function axisLabel(seconds: number): string {
-  if (seconds >= 60) return `${Math.round((seconds / 60) * 10) / 10} min`.replace(".0 min", " min");
-  return `${Math.round(seconds)} s`;
 }
 
 export const PREDICT_MAX_WAIT = GUESS_MAX_SECONDS;

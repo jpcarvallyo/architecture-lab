@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,7 +22,6 @@ import {
   LIMITS,
   START,
   explainRun,
-  formatWait,
   runQueue,
   solutionFor,
   type QueueSettings,
@@ -32,8 +31,11 @@ import { ConceptHandbook } from "../ConceptHandbook";
 import { LessonShell } from "./LessonShell";
 import { PREDICT_MAX_WAIT } from "./WaitChart";
 import { QueueLab } from "./QueueLab";
+import { endingReviewSentence, watchDoneCopy } from "./lesson-copy";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 import { startWatchClock } from "./watch-clock";
+
+const EXPLANATION_SAVE_MS = 400;
 
 const SHAPES: Array<{ id: GuessShape; label: string }> = [
   { id: "low", label: "Stays low" },
@@ -64,16 +66,23 @@ export function BackpressureLesson({
   const [checked, setChecked] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [lockedNotice, setLockedNotice] = useState(false);
+  const progressRef = useRef(progress);
+  const explanationTimer = useRef<number>(0);
+  const loadedRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     void loadProgress(BACKPRESSURE.conceptId).then((saved) => {
       if (cancelled) return;
       const opened = openLesson(saved);
+      progressRef.current = opened;
       setProgress(opened);
       setChecked(opened.ideasChecked);
       setStep(stepAt(opened.currentStep));
-      setWatchDone(opened.furthestStep >= stepIndex("fix") || Boolean(opened.review));
+      const watchAlreadyDone = opened.furthestStep >= stepIndex("fix") || Boolean(opened.review);
+      setWatchDone(watchAlreadyDone);
+      if (watchAlreadyDone) setPlayhead(60);
+      loadedRef.current = true;
       setReady(true);
       if (opened !== saved) void saveProgress(opened);
     });
@@ -83,9 +92,44 @@ export function BackpressureLesson({
   }, []);
 
   const persist = (next: LessonProgress) => {
+    progressRef.current = next;
     setProgress(next);
     void saveProgress(next);
   };
+
+  const flushExplanation = () => {
+    window.clearTimeout(explanationTimer.current);
+    explanationTimer.current = 0;
+    if (!loadedRef.current) return;
+    void saveProgress(progressRef.current);
+  };
+
+  const persistExplanation = (explanationText: string) => {
+    const next = { ...progressRef.current, explanation: explanationText };
+    progressRef.current = next;
+    setProgress(next);
+    window.clearTimeout(explanationTimer.current);
+    explanationTimer.current = window.setTimeout(() => {
+      explanationTimer.current = 0;
+      void saveProgress(progressRef.current);
+    }, EXPLANATION_SAVE_MS);
+  };
+
+  useEffect(() => {
+    const flush = () => flushExplanation();
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      flush();
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
 
   const startRun = useMemo(() => runQueue(START), []);
   const liveRun = useMemo(() => runQueue(step === "fix" ? settings : START), [settings, step]);
@@ -104,8 +148,8 @@ export function BackpressureLesson({
   const changeSettings = (nextSettings: QueueSettings) => {
     setSettings(nextSettings);
     const found = solutionFor(nextSettings);
-    if (!found || progress.fixesFound[found]) return;
-    persist({ ...progress, fixesFound: { ...progress.fixesFound, [found]: true } });
+    if (!found || progressRef.current.fixesFound[found]) return;
+    persist({ ...progressRef.current, fixesFound: { ...progressRef.current.fixesFound, [found]: true } });
   };
 
   if (!concept) return null;
@@ -135,7 +179,8 @@ export function BackpressureLesson({
   const goTo = (next: LessonStep) => {
     const index = stepIndex(next);
     if (index > progress.furthestStep) return;
-    persist(visitStep(progress, index));
+    flushExplanation();
+    persist(visitStep(progressRef.current, index));
     setStep(next);
     if (next === "watch") {
       const done = progress.furthestStep >= stepIndex("fix") || Boolean(progress.review) || reducedMotion;
@@ -145,7 +190,8 @@ export function BackpressureLesson({
   };
 
   const advance = (next: LessonStep) => {
-    persist(reachStep(progress, stepIndex(next)));
+    flushExplanation();
+    persist(reachStep(progressRef.current, stepIndex(next)));
     setStep(next);
     if (next === "watch") {
       setWatchDone(reducedMotion);
@@ -179,24 +225,24 @@ export function BackpressureLesson({
           checked={checked}
           picked={picked}
           lockedNotice={lockedNotice}
-          onGuessShape={(shape) => persist({ ...progress, guess: shapeGuess(shape) })}
+          onGuessShape={(shape) => persist({ ...progressRef.current, guess: shapeGuess(shape) })}
           onRun={() => advance("watch")}
           onFix={() => advance("fix")}
           onExplain={() => advance("explain")}
           onApply={() => advance("apply")}
           onSettings={changeSettings}
-          onExplanation={(explanationText) => persist({ ...progress, explanation: explanationText })}
+          onExplanation={persistExplanation}
           onCheck={() => {
             setChecked(true);
-            persist({ ...progress, ideasChecked: true });
+            persist({ ...progressRef.current, ideasChecked: true });
           }}
           onTick={(id, on) => persist({
-            ...progress,
-            tickedIdeas: on ? [...new Set([...progress.tickedIdeas, id])] : progress.tickedIdeas.filter((item) => item !== id),
+            ...progressRef.current,
+            tickedIdeas: on ? [...new Set([...progressRef.current.tickedIdeas, id])] : progressRef.current.tickedIdeas.filter((item) => item !== id),
           })}
           onPick={(index) => {
             setPicked((current) => current.includes(index) ? current : [...current, index]);
-            if (BACKPRESSURE.apply.options[index]?.correct) persist(finishLesson(progress, new Date()));
+            if (BACKPRESSURE.apply.options[index]?.correct) persist(finishLesson(progressRef.current, new Date()));
           }}
           onScenario={() => {
             if (interviewLocked && !reviewUnlocked) {
@@ -222,7 +268,7 @@ export function BackpressureLesson({
             drawable={step === "predict"}
             showGoal={step === "fix"}
             chartCaption={step === "watch" ? (watchFinished ? "after 1 min" : `at ${Math.floor(shownPlayhead)} s`) : ""}
-            onGuess={(guess) => persist({ ...progress, guess })}
+            onGuess={(guess) => persist({ ...progressRef.current, guess })}
           />
           {step === "predict" && hasGuess(progress.guess) && (
             <Button className="h-11 self-start px-5 min-[640px]:hidden" data-testid="lesson-run-phone" onClick={() => advance("watch")}>Run it</Button>
@@ -235,18 +281,18 @@ export function BackpressureLesson({
           checked={checked}
           picked={picked}
           lockedNotice={lockedNotice}
-          onExplanation={(explanationText) => persist({ ...progress, explanation: explanationText })}
+          onExplanation={persistExplanation}
           onCheck={() => {
             setChecked(true);
-            persist({ ...progress, ideasChecked: true });
+            persist({ ...progressRef.current, ideasChecked: true });
           }}
           onTick={(id, on) => persist({
-            ...progress,
-            tickedIdeas: on ? [...new Set([...progress.tickedIdeas, id])] : progress.tickedIdeas.filter((item) => item !== id),
+            ...progressRef.current,
+            tickedIdeas: on ? [...new Set([...progressRef.current.tickedIdeas, id])] : progressRef.current.tickedIdeas.filter((item) => item !== id),
           })}
           onPick={(index) => {
             setPicked((current) => current.includes(index) ? current : [...current, index]);
-            if (BACKPRESSURE.apply.options[index]?.correct) persist(finishLesson(progress, new Date()));
+            if (BACKPRESSURE.apply.options[index]?.correct) persist(finishLesson(progressRef.current, new Date()));
           }}
           onApply={() => advance("apply")}
           onScenario={() => {
@@ -264,11 +310,16 @@ export function BackpressureLesson({
   );
 }
 
+function endingSentence(tickedIdeas: string[]): string {
+  const sentence = endingReviewSentence(tickedIdeas);
+  return sentence ? ` ${sentence}` : "";
+}
+
 function headingFor(step: LessonStep, watchDone: boolean, guess: number[] | null): string {
   if (step === "predict") return BACKPRESSURE.predict.heading;
   if (step === "watch") {
     if (!watchDone) return BACKPRESSURE.watch.running;
-    return (guess?.[60] ?? 0) >= 105 ? BACKPRESSURE.watch.guessedClose : BACKPRESSURE.watch.guessedLow;
+    return watchDoneCopy(guess).heading;
   }
   if (step === "fix") return BACKPRESSURE.fix.heading;
   if (step === "explain") return BACKPRESSURE.explain.heading;
@@ -329,12 +380,10 @@ function Instructions(props: {
 
   if (props.step === "watch") {
     if (!props.watchDone) return <p className="text-[15px] text-muted-foreground">The guess stays on the chart while the minute plays.</p>;
-    const guessed = props.progress.guess?.[60] ?? 0;
+    const guessed = watchDoneCopy(props.progress.guess).guessSentence;
     return (
       <>
-        <p className="text-[15px] leading-relaxed text-muted-foreground">
-          You guessed {formatWait(guessed)}. After one minute, a new job waits {formatWait(runQueue(START).longestWait)}, and it’s still climbing.
-        </p>
+        {guessed && <p className="text-[15px] leading-relaxed text-muted-foreground">{guessed}</p>}
         <p className="text-[15px] leading-relaxed text-muted-foreground">{BACKPRESSURE.watch.why}</p>
         <Button className="h-11 self-start px-5" onClick={props.onFix}>Now fix it</Button>
       </>
@@ -447,8 +496,7 @@ function ApplyOrExplain(props: {
         <div className="mt-4 space-y-3 border-t border-border pt-4">
           <h3 className="text-xl font-semibold">You’ll see backpressure again tomorrow.</h3>
           <p className="text-sm leading-6 text-muted-foreground">
-            One question, from memory, with a new situation. It will start with how to size the limit, which you left out.
-            Get it right and the gap grows to 4 days, then 10.
+            One question, from memory, with a new situation.{endingSentence(props.progress.tickedIdeas)} Get it right and the gap grows to 4 days, then 10.
           </p>
           {props.lockedNotice ? (
             <p className="text-sm text-load" data-testid="lesson-locked-notice">

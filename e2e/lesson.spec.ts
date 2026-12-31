@@ -266,6 +266,158 @@ test("the whole lesson works by mouse", async ({ page }) => {
   await finishLesson(page);
 });
 
+test("a finished Watch still shows the full minute after reload", async ({ page }) => {
+  await openLesson(page);
+  await page.getByRole("button", { name: "Keeps climbing" }).click();
+  await page.getByRole("button", { name: "Run it" }).click();
+  await expect(page.getByRole("button", { name: "Now fix it" })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Now fix it" }).click();
+  await expect(page.getByRole("button", { name: "240" })).toBeVisible();
+
+  await page.reload();
+  await page.getByRole("button", { name: "Concepts", exact: true }).click();
+  await page.getByTestId("concept-open-backpressure").click();
+  await expect(page.getByTestId("lesson-step-heading")).toHaveText("Keep every accepted job’s wait to 2 seconds or less.");
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByText("after 1 min")).toBeVisible();
+  await expect(page.getByText("16,800 waiting")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Now fix it" })).toBeVisible();
+  await expect(page.getByText("You guessed")).toBeVisible();
+});
+
+test("a replay Watch with no guess does not say You guessed 0 s", async ({ page }) => {
+  await openLesson(page);
+  await finishLesson(page);
+  await page.getByRole("button", { name: "Concepts, distributed systems" }).click();
+  await page.getByTestId("concept-open-backpressure").click();
+  await expect(page.getByRole("button", { name: "Watch", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByTestId("lesson-step-heading")).toHaveText("The wait passes two minutes.");
+  await expect(page.getByText("You guessed 0 s.")).toHaveCount(0);
+  await expect(page.getByText(/You guessed/)).toHaveCount(0);
+});
+
+test("drawing a guess reuses one learning database connection and saves when the stroke ends", async ({ page }) => {
+  await page.addInitScript(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    const counts = { learning: 0 };
+    (window as unknown as { __learningOpens: { learning: number } }).__learningOpens = counts;
+    indexedDB.open = ((name: string, version?: number) => {
+      if (name === "architecture-lab-learning") counts.learning += 1;
+      return open(name, version);
+    }) as typeof indexedDB.open;
+  });
+  await openLesson(page);
+  const opensAfterLoad = await page.evaluate(() => (window as unknown as { __learningOpens: { learning: number } }).__learningOpens.learning);
+  const chart = page.getByTestId("lesson-chart");
+  const box = await chart.boundingBox();
+  expect(box).toBeTruthy();
+  await page.mouse.move(box!.x + 8, box!.y + box!.height - 12);
+  await page.mouse.down();
+  for (let step = 1; step <= 20; step += 1) {
+    const t = step / 20;
+    await page.mouse.move(box!.x + 8 + (box!.width - 16) * t, box!.y + box!.height - 12 - (box!.height - 24) * t);
+  }
+  const duringStroke = await readStoredProgress(page);
+  expect(duringStroke.guess).toBeNull();
+  await page.mouse.up();
+  await expect.poll(async () => (await readStoredProgress(page)).guess?.length).toBe(61);
+  const opensAfterStroke = await page.evaluate(() => (window as unknown as { __learningOpens: { learning: number } }).__learningOpens.learning);
+  expect(opensAfterStroke - opensAfterLoad).toBeLessThanOrEqual(1);
+  expect(opensAfterStroke).toBeLessThanOrEqual(opensAfterLoad + 1);
+});
+
+test("explanation typed just before reload is still there", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "Explain it" }).click();
+  await page.getByTestId("lesson-explanation").fill(EXPLANATION);
+  await page.reload();
+  await page.getByRole("button", { name: "Concepts", exact: true }).click();
+  await page.getByTestId("concept-open-backpressure").click();
+  await expect(page.getByTestId("lesson-explanation")).toHaveValue(EXPLANATION);
+  const stored = await readStoredProgress(page);
+  expect(stored.explanation).toBe(EXPLANATION);
+});
+
+test("a later progress save wins over an earlier in-flight save", async ({ page }) => {
+  await openLesson(page);
+  await page.evaluate(async () => {
+    const db = await import("/src/learning/learning-db.ts");
+    const first = {
+      conceptId: "backpressure",
+      currentStep: 3,
+      furthestStep: 3,
+      guess: Array.from({ length: 61 }, () => 4),
+      fixesFound: { limit: false, workers: false },
+      explanation: "first save",
+      ideasChecked: false,
+      tickedIdeas: [] as string[],
+      review: null,
+      ideaAskedAt: {},
+    };
+    const second = { ...first, explanation: "second save" };
+    const originalPut = IDBObjectStore.prototype.put;
+    let releaseFirst: (() => void) | undefined;
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let puts = 0;
+    IDBObjectStore.prototype.put = function put(value: unknown, key?: IDBValidKey) {
+      puts += 1;
+      if (puts === 1) {
+        return firstHeld.then(() => originalPut.call(this, value, key)) as unknown as IDBRequest<IDBValidKey>;
+      }
+      return originalPut.call(this, value, key);
+    };
+    const firstSave = db.saveProgress(first);
+    const secondSave = db.saveProgress(second);
+    releaseFirst?.();
+    await Promise.all([firstSave, secondSave]);
+    IDBObjectStore.prototype.put = originalPut;
+  });
+  const stored = await readStoredProgress(page);
+  expect(stored.explanation).toBe("second save");
+});
+
+test("Fix with 12 workers shows 400/s finished and hides retries until jobs come back", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await expect(page.getByText("new jobs")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Refused jobs try again, up to 3 times" }).click();
+  await expect(page.getByText("with retries")).toBeVisible();
+
+  await page.getByRole("button", { name: "None" }).click();
+  await expect(page.getByText("with retries")).toHaveCount(0);
+  await expect(page.getByText("new jobs")).toBeVisible();
+
+  for (let i = 0; i < 9; i += 1) {
+    await page.getByRole("button", { name: "More workers" }).click();
+  }
+  await expect(page.getByText("12", { exact: true })).toBeVisible();
+  const finished = page.locator("dt", { hasText: "Finished" }).locator("xpath=following-sibling::dd[1]");
+  await expect(finished).toHaveText("400/s");
+  await expect(page.getByText("480/s", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "10 s burst, then 60/s" }).click();
+  await expect(finished).toHaveText("60/s");
+});
+
+test("Fix chart labels sit on the values they name", async ({ page }) => {
+  await openLesson(page);
+  await expect(page.getByText("1 min", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("2 min", { exact: true })).toBeVisible();
+  await reachFix(page);
+  await expect(page.getByTestId("chart-axis-label").filter({ hasText: "2 s" })).toBeVisible();
+  await expect(page.getByTestId("chart-axis-label")).toHaveCount(1);
+  const two = page.getByTestId("chart-axis-label").filter({ hasText: "2 s" });
+  await expect(two).toHaveAttribute("data-wait", "2");
+
+  await page.getByRole("button", { name: "960" }).click();
+  await expect(page.getByTestId("chart-axis-label").filter({ hasText: "8 s" })).toHaveAttribute("data-wait", "8");
+  await expect(page.getByTestId("chart-axis-label").filter({ hasText: "2 s" })).toHaveAttribute("data-wait", "2");
+});
+
 test("leaving Watch or the lesson stops playback before it finishes", async ({ page }) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));

@@ -1,4 +1,4 @@
-import { filledSlots, queueTone, slotLabel } from "../../learning/lab-display";
+import { arrivingNote, filledSlots, finishedPerSecond, queueTone, slotLabel } from "../../learning/lab-display";
 import { formatWait, GOAL_SECONDS, type QueueRun, type QueueSettings } from "../../learning/queue-model";
 import { WaitChart } from "./WaitChart";
 
@@ -41,7 +41,7 @@ export function QueueLab({
           <div className="flex w-full flex-col gap-1 rounded-[5px] border border-line-strong bg-card p-3 sm:w-32">
             <span className="font-semibold">Arriving</span>
             <span className="font-mono text-[17px]">{Math.round(run.attempts[Math.min(second, 60)] ?? 0)}/s</span>
-            <span className="text-xs text-muted-foreground">{settings.retry ? "with retries" : "new jobs"}</span>
+            <span className="text-xs text-muted-foreground">{arrivingNote(settings, run, second)}</span>
           </div>
           <Arrow label="Jobs enter the queue" />
           <div className={`flex min-w-0 flex-1 flex-col gap-2 rounded-[5px] border bg-card px-3.5 py-3 ${tone === "load" ? "border-load" : "border-line-strong"}`}>
@@ -80,6 +80,7 @@ export function QueueLab({
             actual={actual}
             playhead={playhead}
             maxWait={maxWait}
+            longestWait={longestSoFar}
             drawable={drawable}
             showGoal={showGoal}
             overGoal={longestSoFar > GOAL_SECONDS}
@@ -91,7 +92,7 @@ export function QueueLab({
         {showGoal && (
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Stat label="Longest wait" value={formatWait(run.longestWait)} alert={run.longestWait > GOAL_SECONDS} />
-            <Stat label="Finished" value={`${run.capacity}/s`} />
+            <Stat label="Finished" value={`${Math.round(finishedPerSecond(run, 60))}/s`} />
             <Stat label="Refused" value={`${Math.round(run.refused[60]).toLocaleString("en-US")}/s`} />
             <Stat label="Attempts arriving" value={`${Math.round(run.attempts[60]).toLocaleString("en-US")}/s`} />
           </dl>
