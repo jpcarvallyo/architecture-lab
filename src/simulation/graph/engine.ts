@@ -9,7 +9,7 @@ import {
 } from "../types";
 import { isWorkflowFault, simulateCampaignWorkflow, type WorkflowProtections } from "../workflow";
 import { compileArchitecture, nodeCovers, reachableNodeIds } from "./compile";
-import { CONSERVATION_EPSILON } from "./types";
+import { CONSERVATION_EPSILON, TICK_SEC } from "./types";
 import { graphSimulationIdentity, type IdentityInput } from "./identity";
 import { runCompiledGraph } from "./runtime";
 import { ENGINE_VERSION, ROUTING_SCHEMA_VERSION, type GraphSimulationOutcome } from "./types";
@@ -19,10 +19,10 @@ export { graphSimulationIdentity, resultCanGradeEngine, LEGACY_ENGINE_VERSION } 
 export { ENGINE_VERSION, ROUTING_SCHEMA_VERSION } from "./types";
 export type { GraphSimulationOutcome } from "./types";
 
-function healthFor(utilization: number, down: boolean): Health {
+function healthFor(utilization: number, queueDepth: number, tickCapacity: number, down: boolean): Health {
   if (down) return "unavailable";
-  if (utilization > 0.95) return "saturated";
-  if (utilization > 0.75) return "warn";
+  if (utilization > 0.95 || queueDepth > tickCapacity * 4) return "saturated";
+  if (utilization > 0.75 || queueDepth > tickCapacity) return "warn";
   return "healthy";
 }
 
@@ -231,6 +231,12 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
   const failedAmount = conservedTotal(parents.reduce((sum, origin) => sum + origin.failedAmount, 0));
   const pendingAmount = conservedTotal(parents.reduce((sum, origin) => sum + outstandingAmount(origin), 0));
   const latencySamples = runtime.cohortLatencies.filter((sample) => parentIds.has(sample.causationId));
+  for (const parent of parents) {
+    const outstanding = outstandingAmount(parent);
+    if (outstanding > CONSERVATION_EPSILON) {
+      latencySamples.push({ causationId: parent.causationId, latencyMs: parent.latencyMs, amount: outstanding });
+    }
+  }
   const frontend = input.track === "frontend" ? frontendMetrics(input.architecture, input) : null;
   const live = reachableNodeIds(compiled.graph);
   const reachableLlm = compiled.graph.nodes.some((node) => node.type === "llm-provider" && live.has(node.id));
@@ -249,21 +255,24 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
     const stat = runtime.nodeStats.get(node.id);
     const processed = stat?.processed ?? 0;
     const offered = stat?.offered ?? 0;
-    const utilization = offered > 0 ? Math.min(1.5, processed / Math.max(offered, 1e-6)) : 0;
+    const capacity = stat?.capacity ?? 0;
+    const utilization = capacity > 0 ? Math.min(1.5, processed / capacity) : 0;
+    const queueDepth = stat?.closingQueue ?? 0;
+    const tickCapacity = runtime.durationSec > 0 ? (capacity / runtime.durationSec) * TICK_SEC : 0;
     return {
       nodeId: node.id,
       label: node.label,
       type: node.type,
       utilization: Number(utilization.toFixed(3)),
-      queueDepth: Number((stat?.queue ?? 0).toFixed(1)),
+      queueDepth: Number(queueDepth.toFixed(1)),
       throughput: Number((processed / runtime.durationSec).toFixed(2)),
       latencyMs: Number((stat?.latencyMs ?? node.config.processingMs).toFixed(1)),
       errorRate: offered > 0 ? Number(((stat?.errors ?? 0) / offered).toFixed(3)) : 0,
-      health: healthFor(utilization, false),
+      health: healthFor(utilization, queueDepth, tickCapacity, false),
       detail: live.has(node.id) ? "Reached by compiled ingress." : "Not reached by compiled ingress.",
     };
   });
-  const bottleneck = [...nodeSamples].sort((a, b) => b.queueDepth - a.queueDepth || b.utilization - a.utilization)[0];
+  const bottleneck = [...nodeSamples].sort((a, b) => b.utilization - a.utilization || b.queueDepth - a.queueDepth)[0];
 
   let p95 = weightedPercentile(latencySamples, 95);
   let p50 = weightedPercentile(latencySamples, 50);

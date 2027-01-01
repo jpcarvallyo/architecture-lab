@@ -12,7 +12,7 @@ import {
   simulationEvidenceReply,
 } from "./policy";
 import type { TestOutcome } from "../grading/evaluate";
-import { describeOutcome } from "../ui/workspace-evidence";
+import { describeOutcome, publicSimulationDiagnostic } from "../ui/workspace-evidence";
 
 export const GENERIC_ASSISTANT_REPLY =
   "I can inspect the architecture or requirements, add a named component, connect named components, or change a replica count. Simulation numbers come only from the simulator.";
@@ -204,7 +204,7 @@ export function runOfflineAssistant(input: {
               throughput: latest.simulation?.throughput ?? null,
               p95Ms: latest.simulation?.p95Ms ?? null,
               errorRate: latest.simulation?.errorRate ?? null,
-              diagnostic: latest.simulation ? null : (latest.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated.",
+              diagnostic: publicSimulationDiagnostic(latest.simulation, latest.diagnostics, interviewLocked),
               failedChecks: latest.checks.filter((check) => !check.passed).map((check) => check.label),
             }
           : null,

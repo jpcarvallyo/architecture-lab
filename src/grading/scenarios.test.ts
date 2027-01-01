@@ -48,7 +48,7 @@ describe("scenario evaluation", () => {
 
     const strongWorker = weak.nodes.find((node) => node.type === "worker");
     if (!strongWorker) throw new Error("worker");
-    const scaled = applyCommand(weak, { type: "update_component", nodeId: strongWorker.id, config: { replicas: 8, capacityPerReplica: 200, maxConcurrency: 1600 } });
+    const scaled = applyCommand(weak, { type: "update_component", nodeId: strongWorker.id, config: { replicas: 12, capacityPerReplica: 200, maxConcurrency: 2400 } });
     if (!scaled.ok) throw new Error(scaled.error);
     const passed = evaluateScenarioTest(scenario, scaled.architecture, peak, 3);
     expect(passed.passed).toBe(true);

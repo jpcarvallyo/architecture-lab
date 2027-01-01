@@ -8,7 +8,7 @@ import type { Scenario } from "../scenarios/types";
 import { useLabStore } from "../store/lab-store";
 import { formatCheckLimit, formatCheckValue, formatP95 } from "./check-format";
 import { visibleSelectedTestName } from "./phase3-presentation";
-import { chartSeries, describeOutcome, displayMetric, type EvidenceFreshness } from "./workspace-evidence";
+import { chartSeries, describeOutcome, displayMetric, visibleDiagnosticDetail, type EvidenceFreshness } from "./workspace-evidence";
 
 const JUSTIFICATION_FIELDS = [
   ["requirements", "What were the most important requirements?"],
@@ -127,7 +127,7 @@ export function EvidenceDock({
               </p>
               <p className="mt-1 text-sm leading-5">{described.heading}. {described.body}</p>
               {!active.simulation ? (
-                <p className="mt-2 text-xs" data-testid="simulation-diagnostics">{(active.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated."}</p>
+                <p className="mt-2 text-xs" data-testid="simulation-diagnostics">{visibleDiagnosticDetail(active.diagnostics, diagnosisHidden)}</p>
               ) : frontend ? (
                 <FrontendCommit simulation={active.simulation} />
               ) : (

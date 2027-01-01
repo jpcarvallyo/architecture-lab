@@ -19,7 +19,7 @@ import {
 import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
 import { evaluateScenarioTest, isCurrentEngineEvidence, type TestOutcome } from "../grading/evaluate";
-import { evidenceIdentity, freshnessFor, mergePublicRun, restoreActiveResultId } from "../ui/workspace-evidence";
+import { evidenceIdentity, freshnessFor, mergePublicRun, publicSimulationDiagnostic, restoreActiveResultId } from "../ui/workspace-evidence";
 import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
 import { parseConceptPath } from "../concepts/routes";
@@ -519,7 +519,7 @@ export const useLabStore = create<LabState>((set, get) => ({
               throughput: latest.simulation?.throughput ?? null,
               p95Ms: latest.simulation?.p95Ms ?? null,
               errorRate: latest.simulation?.errorRate ?? null,
-              diagnostic: latest.simulation ? null : (latest.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated.",
+              diagnostic: publicSimulationDiagnostic(latest.simulation, latest.diagnostics, interviewLocked),
               failedChecks: latest.checks.filter((check) => !check.passed).map((check) => check.label),
             }
           : null,

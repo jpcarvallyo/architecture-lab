@@ -1,7 +1,7 @@
 import { createRng } from "../rng";
 import type { FaultInjection, Workload } from "../types";
 import type { Track } from "../../domain/types";
-import { effectiveHitRate, nodeCapacityPerSec, proportionalGrants, tickCapacity } from "./capacity";
+import { effectiveHitRate, proportionalGrants, tickCapacity } from "./capacity";
 import { reachableNodeIds } from "./compile";
 import {
   CONSERVATION_EPSILON,
@@ -64,6 +64,8 @@ interface NodeStat {
   processed: number;
   errors: number;
   queue: number;
+  closingQueue: number;
+  capacity: number;
   latencyMs: number;
 }
 
@@ -252,7 +254,7 @@ export function runCompiledGraph(
   const notes: string[] = [];
   const nodeStats = new Map<string, NodeStat>();
   for (const node of graph.nodes) {
-    nodeStats.set(node.id, { offered: 0, processed: 0, errors: 0, queue: 0, latencyMs: node.config.processingMs });
+    nodeStats.set(node.id, { offered: 0, processed: 0, errors: 0, queue: 0, closingQueue: 0, capacity: 0, latencyMs: node.config.processingMs });
   }
   const downUntil = new Map<string, number>();
   const timeline: RuntimeReport["timeline"] = [];
@@ -432,8 +434,11 @@ export function runCompiledGraph(
     const remaining = new Map<string, number>();
     const tenantUsed = new Map<string, Map<string, number>>();
     for (const node of graph.nodes) {
-      remaining.set(node.id, tickCapacity(node, now, fault, downUntil.get(node.id) ?? 0));
+      const available = tickCapacity(node, now, fault, downUntil.get(node.id) ?? 0);
+      remaining.set(node.id, available);
       tenantUsed.set(node.id, new Map());
+      const stat = nodeStats.get(node.id);
+      if (stat) stat.capacity += available;
     }
 
     const arrivalBase =
@@ -582,12 +587,12 @@ export function runCompiledGraph(
               const share = shares[index] ?? 0;
               if (share <= CONSERVATION_EPSILON) return;
               const moved = cloneCohort(cohort, share);
-              moved.queueWaitMs += (offered / Math.max(0.001, nodeCapacityPerSec(node, now, fault, 0))) * 1000;
               moved.serviceMs += node.config.processingMs;
               noteRemoval(node.id, cohort.causationId, share);
               served.push(moved);
             });
           }
+          stat.processed += take;
           servedByNode.set(node.id, served);
           continue;
         }
@@ -640,8 +645,6 @@ export function runCompiledGraph(
             if (share <= CONSERVATION_EPSILON) return;
             const moved = cloneCohort(cohort, share);
             noteRemoval(node.id, cohort.causationId, share);
-            const wait = (admissibleAmount / Math.max(0.001, nodeCapacityPerSec(node, now, fault, downUntil.get(node.id) ?? 0))) * 1000;
-            moved.queueWaitMs += wait;
             moved.serviceMs += node.config.processingMs;
             const failRoll = hashRoll(
               seed,
@@ -991,6 +994,26 @@ export function runCompiledGraph(
       }
     }
 
+    for (const node of graph.nodes) {
+      const inbox = inboxes.get(node.id) ?? [];
+      let leftover = 0;
+      for (const cohort of inbox) {
+        cohort.queueWaitMs += TICK_SEC * 1000;
+        leftover += cohort.amount;
+        const origin = origins.find((item) => item.causationId === cohort.causationId);
+        if (origin) origin.latencyMs = Math.max(origin.latencyMs, cohort.serviceMs + cohort.queueWaitMs);
+      }
+      const stat = nodeStats.get(node.id);
+      if (!stat) continue;
+      stat.closingQueue = leftover;
+      stat.queue = leftover;
+    }
+    for (const origin of origins) {
+      if (!origin.parentCausationId) continue;
+      const parent = origins.find((item) => item.causationId === origin.parentCausationId);
+      if (parent) parent.latencyMs = Math.max(parent.latencyMs, origin.latencyMs);
+    }
+
     const closing = ledgerOutstanding(origins, false);
     const successes = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.completedAmount, 0) - successBefore;
     const failures = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.failedAmount, 0) - failBefore;
@@ -1015,7 +1038,10 @@ export function runCompiledGraph(
     const completedNow = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.completedAmount, 0);
     const failedNow = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.failedAmount, 0);
     const pendingNow = ledgerOutstanding(origins, false);
-    const samples = cohortLatencies.map((sample) => sample.latencyMs).sort((a, b) => a - b);
+    const samples = [
+      ...cohortLatencies.map((sample) => sample.latencyMs),
+      ...origins.filter((origin) => !origin.child && outstandingAmount(origin) > CONSERVATION_EPSILON).map((origin) => origin.latencyMs),
+    ].sort((a, b) => a - b);
     timeline.push({
       t: Number(((tick + 1) * TICK_SEC).toFixed(1)),
       throughput: successes / TICK_SEC,

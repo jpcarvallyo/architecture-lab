@@ -113,11 +113,29 @@ function architectureCheck(scenario: Scenario, outcome: TestOutcome, check: Chec
   return test?.architectureChecks.find((item) => item.label === check.label) ?? null;
 }
 
+export const SIMULATION_UNAVAILABLE = "The graph could not be simulated.";
+
+export function visibleDiagnosticDetail(
+  diagnostics: Array<{ message: string }> | undefined,
+  hideDiagnosis: boolean,
+): string {
+  if (hideDiagnosis) return SIMULATION_UNAVAILABLE;
+  return (diagnostics ?? []).map((item) => item.message).join(" ") || SIMULATION_UNAVAILABLE;
+}
+
+export function publicSimulationDiagnostic(
+  simulation: unknown,
+  diagnostics: Array<{ message: string }> | undefined,
+  hideDiagnosis: boolean,
+): string | null {
+  if (simulation) return null;
+  return visibleDiagnosticDetail(diagnostics, hideDiagnosis);
+}
+
 export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDiagnosis = false): OutcomeDescription {
   const heading = outcome.passed ? `${outcome.name} holds` : `${outcome.name} fails`;
   if (!outcome.simulation) {
-    const detail = (outcome.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated.";
-    return { heading, body: hideDiagnosis ? "The graph could not be simulated." : detail };
+    return { heading, body: visibleDiagnosticDetail(outcome.diagnostics, hideDiagnosis) };
   }
   if (hideDiagnosis) {
     const failed = outcome.checks.filter((check) => !check.passed);

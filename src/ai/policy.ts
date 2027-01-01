@@ -3,6 +3,7 @@ import type { Scenario } from "../scenarios/types";
 import type { Architecture } from "../domain/types";
 import type { TestOutcome } from "../grading/evaluate";
 import { INTERVIEW_SAFE_REPLY } from "./interview-guard";
+import { publicSimulationDiagnostic } from "../ui/workspace-evidence";
 
 export type CompanionCapability =
   | "clarify-requirements"
@@ -193,7 +194,7 @@ export function buildCompanionContext(input: {
         throughput: result.simulation?.throughput ?? null,
         p95Ms: result.simulation?.p95Ms ?? null,
         errorRate: result.simulation?.errorRate ?? null,
-        diagnostic: result.simulation ? null : (result.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated.",
+        diagnostic: publicSimulationDiagnostic(result.simulation, result.diagnostics, interview),
       })),
   };
 }
