@@ -32,10 +32,12 @@ describe("check value formatter", () => {
     const frames = outcome.checks.find((check) => check.label === "Dropped frames stay limited");
     const react = outcome.checks.find((check) => check.label === "A React application is present");
     expect(mainThread && frames && react).toBeTruthy();
-    expect(formatCheckSummary(mainThread!)).toBe("Main thread 180%, limit 90%");
-    expect(formatCheckSummary(frames!)).toBe("Dropped frames 960, limit 40");
-    expect(formatCheckValue(mainThread!)).toBe("180%");
-    expect(formatCheckValue(frames!)).toBe("960");
+    expect(outcome.passed).toBe(false);
+    expect(outcome.simulation).toBeNull();
+    expect(formatCheckSummary(mainThread!)).toBe("Main thread stays usable: simulation unavailable");
+    expect(formatCheckSummary(frames!)).toBe("Dropped frames stay limited: simulation unavailable");
+    expect(formatCheckValue(mainThread!)).toBe("Simulation unavailable");
+    expect(formatCheckValue(frames!)).toBe("Simulation unavailable");
     expect(formatCheckValue(react!)).toBe("React application missing");
     expect(formatCheckLimit(react!)).not.toMatch(/one of:|constraint missing|react-app/);
     expect(formatCheckValue(mainThread!)).not.toMatch(/mainThreadUtilization|constraint missing|one of:/);

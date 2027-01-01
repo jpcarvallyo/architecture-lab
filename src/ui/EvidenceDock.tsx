@@ -53,7 +53,7 @@ export function EvidenceDock({
   const test = scenario?.publicTests.find((item) => item.id === active?.testId)
     ?? (store.report ? scenario?.hiddenTests.find((item) => item.id === active?.testId) : undefined);
   const p95Limit = test?.checks.find((check) => check.metric === "p95Ms")?.value;
-  const chart = chartSeries(active?.simulation.timeline ?? [], previous?.simulation.timeline ?? []);
+  const chart = chartSeries(active?.simulation?.timeline ?? [], previous?.simulation?.timeline ?? []);
   const frontend = scenario?.track === "frontend";
 
   return (
@@ -111,7 +111,7 @@ export function EvidenceDock({
         )}
         {freshness !== "current" && active && (
           <div className="mt-2">
-            <p className="text-[15px] font-medium">{active.name} results are from rev {active.simulation.architectureRevision}</p>
+            <p className="text-[15px] font-medium">{active.name} results are from rev {active.simulation?.architectureRevision ?? "an earlier run"}</p>
             <p className="text-xs text-load">Out of date</p>
             <p className="text-xs text-muted-foreground">The design has changed since this run. Run the tests again to see what your change did.</p>
           </div>
@@ -123,11 +123,13 @@ export function EvidenceDock({
                 <span className={`text-[15px] font-medium ${active.passed ? "text-foreground" : "text-fail"}`} data-testid="test-outcome">
                   {active.passed ? "Passed" : "Failed"}: {active.name}
                 </span>
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">rev {active.simulation.architectureRevision}</span>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">rev {active.simulation?.architectureRevision ?? "—"}</span>
               </p>
               <p className="mt-1 text-sm leading-5">{described.heading}. {described.body}</p>
-              {frontend ? (
-                <FrontendCommit outcome={active} />
+              {!active.simulation ? (
+                <p className="mt-2 text-xs" data-testid="simulation-diagnostics">{(active.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated."}</p>
+              ) : frontend ? (
+                <FrontendCommit simulation={active.simulation} />
               ) : (
                 <>
                   <div className="mt-2 grid grid-cols-2 gap-2 text-xs" data-testid="evidence-metrics">
@@ -139,7 +141,7 @@ export function EvidenceDock({
                   <details className="mt-2 text-xs text-muted-foreground">
                     <summary className="cursor-pointer">More run metrics</summary>
                     <p className="mt-1">Cost ${active.simulation.estimatedCostUsd} · tokens {active.simulation.tokenConsumption} · recovery {displayMetric(active.simulation.recoverySec)}{active.simulation.recoverySec === Number.POSITIVE_INFINITY ? "" : "s"}</p>
-                    {previous && <p className="mt-1">Previous p95 {formatP95(previous.simulation.p95Ms)}, errors {(previous.simulation.errorRate * 100).toFixed(1)}%</p>}
+                    {previous?.simulation && <p className="mt-1">Previous p95 {formatP95(previous.simulation.p95Ms)}, errors {(previous.simulation.errorRate * 100).toFixed(1)}%</p>}
                   </details>
                   <div className="mt-2 h-28">
                     <ResponsiveContainer width="100%" height="100%">
@@ -155,7 +157,7 @@ export function EvidenceDock({
                   </div>
                 </>
               )}
-              {active.simulation.workflowTrace.length > 0 && (
+              {active.simulation && active.simulation.workflowTrace.length > 0 && (
                 <div className="mt-2 rounded border border-border p-2 text-xs" data-testid="workflow-trace">
                   <p className="font-medium">Workflow trace · final state {active.simulation.workflowFinalState}</p>
                   <p>Recovered {active.simulation.workflowRecovered} · blind retries {active.simulation.blindRetries} · duplicate publishes {active.simulation.duplicateSideEffects} · unauthorized executions {active.simulation.unauthorizedExecutions}</p>
@@ -235,14 +237,14 @@ export function EvidenceDock({
             )}
           </div>
         )}
-        <p className="mt-2 text-[11px] text-ink-3">{active ? `Seed ${active.simulation.seed}. ${active.simulation.disclaimer}` : "Run a public test to see simulated estimates."}</p>
+        <p className="mt-2 text-[11px] text-ink-3">{active ? (active.simulation ? `Seed ${active.simulation.seed}. ${active.simulation.disclaimer}` : `Seed ${active.seed ?? "unknown"}. No simulation metrics were produced.`) : "Run a public test to see simulated estimates."}</p>
       </div>
     </div>
   );
 }
 
-function FrontendCommit({ outcome }: { outcome: TestOutcome }) {
-  const renderMs = outcome.simulation.p50Ms;
+function FrontendCommit({ simulation }: { simulation: NonNullable<TestOutcome["simulation"]> }) {
+  const renderMs = simulation.p50Ms;
   const frames = Math.max(1, Math.ceil(renderMs / 16.7));
   return (
     <div className="mt-2 text-xs">
@@ -252,7 +254,7 @@ function FrontendCommit({ outcome }: { outcome: TestOutcome }) {
           <span key={index} className={`h-full flex-1 ${index === 0 ? "bg-load" : "bg-border"}`} />
         ))}
       </div>
-      <p className="mt-2 font-mono">Main thread {Math.round(outcome.simulation.mainThreadUtilization * 100)}%. Dropped frames {outcome.simulation.droppedFrames}.</p>
+      <p className="mt-2 font-mono">Main thread {Math.round(simulation.mainThreadUtilization * 100)}%. Dropped frames {simulation.droppedFrames}.</p>
     </div>
   );
 }

@@ -109,7 +109,7 @@ function CanvasInner() {
   const latest = activity.at(-1);
   const selected = architecture.nodes.find((node) => node.id === selectedNodeId) ?? null;
   const selectedEdge = architecture.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
-  const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
+  const sample = active?.simulation?.nodes.find((node) => node.nodeId === selected?.id);
 
   const closeInspector = useCallback(() => {
     const nodeId = useLabStore.getState().selectedNodeId;
@@ -125,7 +125,7 @@ function CanvasInner() {
   const nodes: LabFlowNode[] = useMemo(
     () =>
       architecture.nodes.map((node) => {
-        const nodeSample = active?.simulation.nodes.find((item) => item.nodeId === node.id);
+        const nodeSample = active?.simulation?.nodes.find((item) => item.nodeId === node.id);
         const mark = latest?.newNodeIds.includes(node.id) ? "new" : latest?.changedNodeIds.includes(node.id) ? "changed" : undefined;
         const data: LabNodeData = {
           label: node.label,

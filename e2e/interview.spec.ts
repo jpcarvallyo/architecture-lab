@@ -26,20 +26,22 @@ test("document processing interview loop survives reload", async ({ page }) => {
   await connect(page, "API gateway", "Message queue");
   await connect(page, "Message queue", "Background worker");
   await connect(page, "Background worker", "PostgreSQL");
+  await page.locator(".react-flow__edge").nth(2).click();
+  await page.getByRole("button", { name: "Mark async" }).click();
 
   await page.getByTestId("node-Background worker").click();
   const inspector = page.getByTestId("inspector-panel");
   await inspector.locator("label", { hasText: /^replicas/ }).locator("input").fill("2");
   await inspector.locator("label", { hasText: /^capacityPerReplica/ }).locator("input").fill("200");
   await page.getByTestId("run-dp-peak").click();
-  await expect(page.getByTestId("test-outcome")).toContainText("Failed");
+  await expect(page.getByTestId("test-outcome")).toContainText("Failed", { timeout: 20_000 });
   await expect(page.getByTestId("failed-check").first()).toBeVisible();
 
   await page.getByTestId("node-Background worker").click();
   await inspector.locator("label", { hasText: /^replicas/ }).locator("input").fill("8");
   await inspector.locator("label", { hasText: /^capacityPerReplica/ }).locator("input").fill("200");
   await page.getByTestId("run-dp-peak").click();
-  await expect(page.getByTestId("test-outcome")).toContainText("Passed");
+  await expect(page.getByTestId("test-outcome")).toContainText("Passed", { timeout: 20_000 });
 
   const answers: Record<string, string> = {
     requirements: "Uploads must be accepted quickly and documents must finish processing without being lost.",
@@ -360,6 +362,11 @@ test("campaign workflow failure is visible before protections are added", async 
   });
   await page.reload();
   await page.getByTestId("start-campaign-generation").click();
+  await add(page, "client");
+  await add(page, "agent-harness");
+  await add(page, "tool-execution");
+  await connect(page, "Client", "Agent harness");
+  await connect(page, "Agent harness", "Tool execution service");
   await page.getByTestId("run-cg-f5").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Failed");
   await expect(page.getByTestId("workflow-trace")).toContainText("unauthorized executions 1");

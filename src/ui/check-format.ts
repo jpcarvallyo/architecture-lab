@@ -180,6 +180,7 @@ function limitPhrase(op: MetricOp, formatted: string): string {
 }
 
 export function formatCheckValue(check: CheckOutcome): string {
+  if (check.actual === "simulation unavailable") return "Simulation unavailable";
   const parsed = parseMetric(check.actual);
   if (!parsed) return architecturePhrase(check).current;
   const expected = parseMetric(check.expected);
@@ -194,6 +195,7 @@ export function formatCheckLimit(check: CheckOutcome): string {
 }
 
 export function formatCheckSummary(check: CheckOutcome): string {
+  if (check.actual === "simulation unavailable") return `${check.label}: simulation unavailable`;
   const parsedActual = parseMetric(check.actual);
   const parsedExpected = parseMetric(check.expected);
   if (parsedActual && parsedExpected) {
@@ -207,6 +209,6 @@ export function formatCheckSummary(check: CheckOutcome): string {
 }
 
 export function formatCheckBrief(check: CheckOutcome): string {
-  if (parseMetric(check.actual)) return formatCheckSummary(check);
+  if (check.actual === "simulation unavailable" || parseMetric(check.actual)) return formatCheckSummary(check);
   return architecturePhrase(check).brief;
 }

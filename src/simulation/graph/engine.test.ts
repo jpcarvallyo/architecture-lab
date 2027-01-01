@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluateScenarioTest } from "../../grading/evaluate";
 import { SCENARIOS } from "../../scenarios/catalog";
-import { runSimulation } from "../engine";
 import { buildGraph, workload } from "../test-graph";
 import { compileArchitecture } from "./compile";
 import { proportionalGrants } from "./capacity";
@@ -505,23 +504,24 @@ describe("graph engine identity", () => {
     expect(resultCanGradeEngine(ENGINE_VERSION, ENGINE_VERSION)).toBe(true);
   });
 
-  it("leaves the active grader on the legacy engine", () => {
+  it("grades with the graph engine", () => {
     const scenario = SCENARIOS.find((item) => item.id === "document-processing");
     const test = scenario?.publicTests[0];
     expect(scenario && test).toBeTruthy();
     if (!scenario || !test) return;
     const architecture = documentProcessingFixture();
     const graded = evaluateScenarioTest(scenario, architecture, test, 7);
-    const legacy = runSimulation({
+    const graph = runGraphSimulation({
       architecture,
       workload: { ...scenario.baseWorkload, ...test.workload },
       fault: test.fault,
       seed: 7,
       track: scenario.track,
     });
-    expect(graded.simulation.throughput).toBe(legacy.throughput);
-    expect(graded.simulation.p95Ms).toBe(legacy.p95Ms);
-    expect(graded.simulation.errorRate).toBe(legacy.errorRate);
+    expect(graded.engineVersion).toBe(ENGINE_VERSION);
+    expect(graded.simulation?.throughput).toBe(graph.result?.throughput);
+    expect(graded.simulation?.p95Ms).toBe(graph.result?.p95Ms);
+    expect(graded.simulation?.errorRate).toBe(graph.result?.errorRate);
   });
 });
 

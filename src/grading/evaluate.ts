@@ -1,8 +1,10 @@
 import { hasType } from "../domain/architecture";
 import type { Architecture, ComponentType } from "../domain/types";
-import { runSimulation } from "../simulation/engine";
+import { runGraphSimulation } from "../simulation/graph/engine";
+import type { SimulationDiagnostic } from "../simulation/graph/types";
 import type { SimulationResult } from "../simulation/types";
 import type { ArchitectureCheck, MetricCheck, Scenario, ScenarioTest } from "../scenarios/types";
+import { ACTIVE_ENGINE_VERSION } from "./active-engine";
 
 export interface CheckOutcome {
   label: string;
@@ -19,8 +21,21 @@ export interface TestOutcome {
   name: string;
   visibility: "public" | "hidden";
   passed: boolean;
-  simulation: SimulationResult;
+  seed?: number;
+  engineVersion?: string;
+  diagnostics?: SimulationDiagnostic[];
+  simulation: SimulationResult | null;
   checks: CheckOutcome[];
+}
+
+export function outcomeEngineVersion(outcome: TestOutcome): string | undefined {
+  return outcome.engineVersion ?? outcome.simulation?.engineVersion;
+}
+
+export function isCurrentEngineEvidence(outcome: TestOutcome): boolean {
+  if (outcome.engineVersion !== ACTIVE_ENGINE_VERSION) return false;
+  if (!outcome.simulation) return true;
+  return outcome.simulation.engineVersion === ACTIVE_ENGINE_VERSION;
 }
 
 function metricValue(simulation: SimulationResult, metric: MetricCheck["metric"]): number {
@@ -43,6 +58,19 @@ function evaluateMetric(simulation: SimulationResult, check: MetricCheck): Check
   };
 }
 
+function unavailableMetric(check: MetricCheck, diagnostics: SimulationDiagnostic[]): CheckOutcome {
+  const detail = diagnostics.map((item) => item.message).join(" ") || "The graph could not be simulated.";
+  return {
+    label: check.label,
+    passed: false,
+    expected: `${check.metric} ${check.op === "gte" ? ">=" : "<="} ${check.value}`,
+    actual: "simulation unavailable",
+    requirementId: check.requirementId,
+    originLabel: null,
+    consequence: detail,
+  };
+}
+
 function evaluateArchitecture(architecture: Architecture, check: ArchitectureCheck): CheckOutcome {
   const present = (type: string) => hasType(architecture, type as ComponentType);
   const anyOk = check.anyOfTypes ? check.anyOfTypes.some(present) : true;
@@ -60,22 +88,27 @@ function evaluateArchitecture(architecture: Architecture, check: ArchitectureChe
 }
 
 export function evaluateScenarioTest(scenario: Scenario, architecture: Architecture, test: ScenarioTest, seed: number): TestOutcome {
-  const simulation = runSimulation({
+  const outcome = runGraphSimulation({
     architecture,
     workload: { ...scenario.baseWorkload, ...test.workload },
     fault: test.fault,
     seed,
     track: scenario.track,
   });
+  const simulation = outcome.result;
+  const diagnostics = outcome.diagnostics;
   const checks = [
-    ...test.checks.map((check) => evaluateMetric(simulation, check)),
+    ...test.checks.map((check) => (simulation ? evaluateMetric(simulation, check) : unavailableMetric(check, diagnostics))),
     ...test.architectureChecks.map((check) => evaluateArchitecture(architecture, check)),
   ];
   return {
     testId: test.id,
     name: test.name,
     visibility: test.visibility,
-    passed: checks.every((check) => check.passed),
+    passed: Boolean(simulation) && diagnostics.length === 0 && checks.every((check) => check.passed),
+    seed,
+    engineVersion: ACTIVE_ENGINE_VERSION,
+    diagnostics,
     simulation,
     checks,
   };

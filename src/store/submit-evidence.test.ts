@@ -13,8 +13,10 @@ describe("submission evidence", () => {
     const architecture = fourWorkers as Architecture;
     const stale = scenario.publicTests.map((test) => {
       const outcome = evaluateScenarioTest(scenario, architecture, test, 42);
+      if (!outcome.simulation) throw new Error("simulation");
       const { engineVersion: _engineVersion, ...simulation } = outcome.simulation;
-      return { ...outcome, passed: true, simulation };
+      const { engineVersion: _outcomeEngine, ...rest } = outcome;
+      return { ...rest, passed: true, simulation };
     });
     useLabStore.setState({
       view: "workspace",
@@ -43,9 +45,9 @@ describe("submission evidence", () => {
     for (const test of scenario.publicTests) {
       const graded = state.results.find((result) => result.testId === test.id);
       const fresh = evaluateScenarioTest(scenario, architecture, test, 42);
-      expect(graded?.simulation.engineVersion).toBe("coordinate-timestep-v1");
+      expect(graded?.engineVersion).toBe("graph-timestep-v3");
       expect(graded?.passed).toBe(fresh.passed);
-      expect(graded?.simulation.p95Ms).toBe(fresh.simulation.p95Ms);
+      expect(graded?.simulation?.p95Ms).toBe(fresh.simulation?.p95Ms);
       expect(state.evidenceKeys[test.id]).toBe(evidenceIdentity(architecture, test.id, 42, scenario.id));
     }
   });

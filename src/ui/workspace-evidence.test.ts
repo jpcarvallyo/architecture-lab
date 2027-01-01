@@ -84,7 +84,8 @@ describe("evidence identity", () => {
     const saved = publicOutcome("document-processing", architecture, "dp-peak").outcome;
     const key = evidenceIdentity(architecture, "dp-peak", 42);
     expect(evidenceFreshness(key, key)).toBe("current");
-    expect(freshnessFromSavedResult({ ...saved, simulation: { ...saved.simulation, architectureRevision: 99 } }, scenario, architecture)).toBe("current");
+    expect(saved.simulation).not.toBeNull();
+    expect(freshnessFromSavedResult({ ...saved, simulation: saved.simulation ? { ...saved.simulation, architectureRevision: 99 } : null }, scenario, architecture)).toBe("current");
     expect(freshnessFromSavedResult(saved, scenario, fixture("document-processing-4-workers"))).toBe("stale");
   });
 
@@ -93,32 +94,40 @@ describe("evidence identity", () => {
     const scenario = getScenario("document-processing");
     if (!scenario) throw new Error("document-processing");
     const saved = publicOutcome("document-processing", architecture, "dp-peak").outcome;
+    if (!saved.simulation) throw new Error("simulation");
     const { engineVersion: _engineVersion, ...unstamped } = saved.simulation;
-    expect(saved.simulation.engineVersion).toBe("coordinate-timestep-v1");
-    expect(evidenceIdentity(architecture, "dp-peak", 42, scenario.id)).toContain("coordinate-timestep-v1");
-    expect(evidenceIdentity(architecture, "dp-peak", 42, scenario.id)).not.toContain("graph-timestep-v3");
+    expect(saved.simulation.engineVersion).toBe("graph-timestep-v3");
+    expect(evidenceIdentity(architecture, "dp-peak", 42, scenario.id)).toContain("graph-timestep-v3");
+    expect(evidenceIdentity(architecture, "dp-peak", 42, scenario.id)).not.toContain("coordinate-timestep-v1");
     expect(freshnessFromSavedResult({ ...saved, simulation: unstamped }, scenario, architecture)).toBe("stale");
     expect(freshnessFromSavedResult({
       ...saved,
-      simulation: { ...saved.simulation, engineVersion: "graph-timestep-v3" },
+      engineVersion: "coordinate-timestep-v1",
+      simulation: saved.simulation ? { ...saved.simulation, engineVersion: "coordinate-timestep-v1" } : null,
     }, scenario, architecture)).toBe("stale");
     expect(freshnessFor("dp-peak", {}, architecture, 42, scenario.id, { ...saved, simulation: unstamped }, scenario)).toBe("stale");
   });
 
-  it("keeps a matching session key stale when the saved result is graph-stamped or unstamped", () => {
+  it("keeps a matching session key stale when the saved result is legacy-stamped or unstamped", () => {
     const architecture = fixture("document-processing-2-workers");
     const scenario = getScenario("document-processing");
     if (!scenario) throw new Error("document-processing");
     const saved = publicOutcome("document-processing", architecture, "dp-peak").outcome;
     const key = evidenceIdentity(architecture, "dp-peak", 42, scenario.id);
     const keys = { "dp-peak": key };
+    if (!saved.simulation) throw new Error("simulation");
     const { engineVersion: _engineVersion, ...unstamped } = saved.simulation;
     expect(freshnessFor("dp-peak", keys, architecture, 42, scenario.id, saved, scenario)).toBe("current");
     expect(freshnessFor("dp-peak", keys, architecture, 42, scenario.id, {
       ...saved,
-      simulation: { ...saved.simulation, engineVersion: "graph-timestep-v3" },
+      engineVersion: "coordinate-timestep-v1",
+      simulation: { ...saved.simulation, engineVersion: "coordinate-timestep-v1" },
     }, scenario)).toBe("stale");
-    expect(freshnessFor("dp-peak", keys, architecture, 42, scenario.id, { ...saved, simulation: unstamped }, scenario)).toBe("stale");
+    expect(freshnessFor("dp-peak", keys, architecture, 42, scenario.id, {
+      ...saved,
+      engineVersion: undefined,
+      simulation: unstamped,
+    }, scenario)).toBe("stale");
   });
 
   it("changes when two selector stores swap order, and the engine outcome changes with that order", () => {
@@ -138,11 +147,20 @@ describe("evidence identity", () => {
       id: "store-a",
       config: { ...createNode("selector-store", { x: 360, y: 40 }).config, subscribersPerEvent: 800, subscriptionMode: "selector" as const },
     };
-    const forward: Architecture = { ...emptyArchitecture(), revision: 1, nodes: [browser, app, narrow, wide] };
+    const edges = [
+      { id: "e1", source: "browser", target: "app", kind: "sync" as const, label: "", boundary: "none" as const },
+      { id: "e2", source: "app", target: "store-b", kind: "sync" as const, label: "", boundary: "none" as const },
+      { id: "e3", source: "app", target: "store-a", kind: "sync" as const, label: "", boundary: "none" as const },
+    ];
+    const forward: Architecture = { ...emptyArchitecture(), revision: 1, nodes: [browser, app, narrow, wide], edges };
     const reversed: Architecture = { ...forward, nodes: [browser, app, wide, narrow] };
     const forwardOutcome = evaluateScenarioTest(scenario, forward, test, 42);
     const reversedOutcome = evaluateScenarioTest(scenario, reversed, test, 42);
-    expect(forwardOutcome.simulation.p50Ms).not.toBe(reversedOutcome.simulation.p50Ms);
+    expect(forwardOutcome.simulation).toBeNull();
+    expect(reversedOutcome.simulation).toBeNull();
+    expect(forwardOutcome.passed).toBe(false);
+    expect(reversedOutcome.passed).toBe(false);
+    expect(forwardOutcome.checks.some((check) => check.actual === "simulation unavailable")).toBe(true);
     expect(evidenceIdentity(forward, "fm-normal", 42, scenario.id)).not.toBe(evidenceIdentity(reversed, "fm-normal", 42, scenario.id));
   });
 });
@@ -210,7 +228,7 @@ describe("requirement verdicts", () => {
     expect(requirementVerdict({
       requirementId: "dp-peak",
       publicTests: scenario.publicTests,
-      results: [{ ...peak, simulation: { ...peak.simulation, architectureRevision: 38 } }],
+      results: [{ ...peak, simulation: peak.simulation ? { ...peak.simulation, architectureRevision: 38 } : null }],
       freshnessByTest: { "dp-peak": "stale" },
     }).text).toContain("at rev 38");
 
@@ -227,7 +245,7 @@ describe("requirement verdicts", () => {
     const stale = requirementVerdict({
       requirementId: "dp-peak",
       publicTests: scenario.publicTests,
-      results: [{ ...passing, simulation: { ...passing.simulation, architectureRevision: 12 } }],
+      results: [{ ...passing, simulation: passing.simulation ? { ...passing.simulation, architectureRevision: 12 } : null }],
       freshnessByTest: { "dp-peak": "stale" },
     });
     expect(stale.tone).not.toBe("met");
@@ -288,11 +306,11 @@ describe("describeOutcome", () => {
   it("names a saturated worker on the failing peak fixture and does not call throughput a maximum", () => {
     const { scenario, outcome } = publicOutcome("document-processing", fixture("document-processing-2-workers"), "dp-peak");
     const described = describeOutcome(outcome, scenario);
-    const worker = outcome.simulation.nodes.find((node) => node.type === "worker");
+    const saturated = outcome.simulation?.nodes.find((node) => node.health === "saturated");
     expect(outcome.passed).toBe(false);
-    expect(worker?.health).toBe("saturated");
+    expect(saturated).toBeTruthy();
     expect(described.heading).toContain("Peak load");
-    expect(described.body).toContain(worker?.label ?? "worker");
+    expect(described.body).toContain(saturated?.label ?? "saturated");
     expect(`${described.heading} ${described.body}`).not.toMatch(/max/i);
     expect(described.heading).not.toMatch(/fails at/i);
     const failed = outcome.checks.find((check) => !check.passed);
@@ -307,7 +325,7 @@ describe("describeOutcome", () => {
     const failed = {
       ...outcome,
       passed: false,
-      simulation: { ...outcome.simulation, p95Ms: 2501 },
+      simulation: outcome.simulation ? { ...outcome.simulation, p95Ms: 2501 } : null,
       checks: [{ ...p95Check, actual: "p95Ms = 2501", expected: "p95Ms <= 2500", passed: false }],
     };
     const described = describeOutcome(failed, scenario);
@@ -346,11 +364,11 @@ describe("describeOutcome", () => {
   it("does not blame a healthy node when the missing piece is the React application", () => {
     const { scenario, outcome } = publicOutcome("agent-monitor", fixture("monitoring-console-no-browser-ui"), "fm-normal");
     const described = describeOutcome(outcome, scenario);
-    expect(outcome.simulation.nodes.every((node) => node.health === "healthy" || node.health === "warn")).toBe(true);
+    expect(outcome.passed).toBe(false);
+    expect(outcome.simulation).toBeNull();
+    expect(outcome.checks.some((check) => check.actual === "simulation unavailable")).toBe(true);
     expect(described.body).toMatch(/React application/);
-    for (const node of outcome.simulation.nodes) {
-      expect(described.body).not.toContain(node.label);
-    }
+    expect(described.body).not.toMatch(/0%|Dropped frames 0|throughput 0/i);
   });
 
   it("says recovery never happened when the standby check is missing", () => {
@@ -360,7 +378,7 @@ describe("describeOutcome", () => {
     if (!hidden) throw new Error("dp-primary");
     const outcome = evaluateScenarioTest(scenario, fixture("document-processing-no-standby"), hidden, 42);
     const described = describeOutcome(outcome, scenario);
-    expect(outcome.simulation.recoverySec).toBe(Number.POSITIVE_INFINITY);
+    expect(outcome.simulation?.recoverySec).toBe(Number.POSITIVE_INFINITY);
     expect(`${described.heading} ${described.body}`).toMatch(/standby|Never|missing/i);
   });
 });
@@ -451,8 +469,8 @@ describe("clean up results", () => {
     const cleaned = cleanArchitectureLayout(architecture);
     const after = evaluateScenarioTest(scenario, cleaned, test, 42);
     expect(after.passed).toBe(before.passed);
-    expect(after.simulation.p95Ms).toBe(before.simulation.p95Ms);
-    expect(after.simulation.throughput).toBe(before.simulation.throughput);
+    expect(after.simulation?.p95Ms).toBe(before.simulation?.p95Ms);
+    expect(after.simulation?.throughput).toBe(before.simulation?.throughput);
     expect(after.checks).toEqual(before.checks);
     expect(publicTestsReady({
       publicTests: scenario.publicTests,

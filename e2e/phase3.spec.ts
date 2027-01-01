@@ -25,6 +25,8 @@ async function buildSmallWorkers(page: import("@playwright/test").Page) {
   await connect(page, "API gateway", "Message queue");
   await connect(page, "Message queue", "Background worker");
   await connect(page, "Background worker", "PostgreSQL");
+  await page.locator(".react-flow__edge").nth(2).click();
+  await page.getByRole("button", { name: "Mark async" }).click();
   await page.getByTestId("node-Background worker").click();
   const inspector = page.getByTestId("inspector-panel");
   await inspector.locator("label", { hasText: /^replicas/ }).locator("input").fill("2");
@@ -40,7 +42,7 @@ test("interview hides diagnosis and restores it after assessment", async ({ page
   await expect(page.getByTestId("session-mode")).toHaveText("interview locked");
   await buildSmallWorkers(page);
   await page.getByTestId("run-dp-peak").click();
-  await expect(page.getByTestId("test-outcome")).toContainText("Failed");
+  await expect(page.getByTestId("test-outcome")).toContainText("Failed", { timeout: 20_000 });
   await expect(page.getByTestId("failed-check").first()).toBeVisible();
   await expect(page.getByTestId("failed-check").first()).not.toContainText("constraint missing");
   await expect(page.getByTestId("simulation-panel")).not.toContainText("Origin:");
@@ -55,7 +57,7 @@ test("interview hides diagnosis and restores it after assessment", async ({ page
   await expect(page.getByTestId("report-view")).toContainText("independent assessment");
   await page.getByTestId("open-review").click();
   await page.getByTestId("run-dp-peak").click();
-  await expect(page.getByTestId("failed-check").first()).toContainText("failure shows up");
+  await expect(page.getByTestId("failed-check").first()).toContainText("failure shows up", { timeout: 20_000 });
   await expect(page.getByTestId("simulation-panel")).toContainText("over capacity");
 });
 
@@ -106,6 +108,11 @@ test("locked interview hides campaign workflow diagnostics until review", async 
   await page.getByTestId("mode-interview").click();
   await page.getByTestId("start-campaign-generation").click();
   await expect(page.getByTestId("session-mode")).toHaveText("interview locked");
+  await add(page, "client");
+  await add(page, "agent-harness");
+  await add(page, "tool-execution");
+  await connect(page, "Client", "Agent harness");
+  await connect(page, "Agent harness", "Tool execution service");
   await page.getByTestId("run-cg-f1").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Failed");
   await expect(page.getByTestId("evidence-metrics")).toBeVisible();

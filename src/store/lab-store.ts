@@ -17,9 +17,8 @@ import {
   simulationEvidenceReply,
 } from "../ai/policy";
 import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
-import { ACTIVE_ENGINE_VERSION } from "../grading/active-engine";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
-import { evaluateScenarioTest, type TestOutcome } from "../grading/evaluate";
+import { evaluateScenarioTest, isCurrentEngineEvidence, type TestOutcome } from "../grading/evaluate";
 import { evidenceIdentity, freshnessFor, mergePublicRun, restoreActiveResultId } from "../ui/workspace-evidence";
 import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
@@ -151,6 +150,7 @@ function captureAttempt(state: LabState, abandonedAt: string | null = null): Att
     conversation: state.conversation,
     activity: state.activity,
     results: state.results,
+    evidenceKeys: state.evidenceKeys,
     activeResultId: state.activeResultId,
     justification: state.justification,
     report: state.report,
@@ -284,7 +284,7 @@ export const useLabStore = create<LabState>((set, get) => ({
         results: fresh.results,
         previousResults: [],
         activeResultId: restoredResultId(fresh),
-        evidenceKeys: {},
+        evidenceKeys: fresh.evidenceKeys ?? {},
         justification: fresh.justification ?? emptyJustification(),
         report: fresh.report,
         attemptId: fresh.id,
@@ -376,7 +376,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       results: open.results,
       previousResults: [],
       activeResultId: restoredResultId(open),
-      evidenceKeys: {},
+      evidenceKeys: open.evidenceKeys ?? {},
       justification: open.justification ?? emptyJustification(),
       report: open.report,
       attemptId: open.id,
@@ -516,9 +516,10 @@ export const useLabStore = create<LabState>((set, get) => ({
           ? {
               name: latest.name,
               passed: latest.passed,
-              throughput: latest.simulation.throughput,
-              p95Ms: latest.simulation.p95Ms,
-              errorRate: latest.simulation.errorRate,
+              throughput: latest.simulation?.throughput ?? null,
+              p95Ms: latest.simulation?.p95Ms ?? null,
+              errorRate: latest.simulation?.errorRate ?? null,
+              diagnostic: latest.simulation ? null : (latest.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated.",
               failedChecks: latest.checks.filter((check) => !check.passed).map((check) => check.label),
             }
           : null,
@@ -608,7 +609,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     const publicResults = scenario.publicTests.map((test) => {
       const existing = get().results.find((result) => result.testId === test.id && result.visibility === "public");
       const current = existing
-        && existing.simulation.engineVersion === ACTIVE_ENGINE_VERSION
+        && isCurrentEngineEvidence(existing)
         && freshnessFor(test.id, evidenceKeys, architecture, seed, scenario.id, existing, scenario) === "current";
       if (current && existing) return existing;
       const fresh = evaluateScenarioTest(scenario, architecture, test, seed);

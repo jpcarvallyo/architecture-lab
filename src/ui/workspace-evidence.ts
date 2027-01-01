@@ -1,6 +1,6 @@
 import type { Architecture } from "../domain/types";
 import { ACTIVE_ENGINE_VERSION } from "../grading/active-engine";
-import { evaluateScenarioTest, type CheckOutcome, type TestOutcome } from "../grading/evaluate";
+import { evaluateScenarioTest, isCurrentEngineEvidence, outcomeEngineVersion, type CheckOutcome, type TestOutcome } from "../grading/evaluate";
 import type { Scenario, ScenarioTest } from "../scenarios/types";
 import { formatCheckBrief, formatCheckSummary, formatP95 } from "./check-format";
 
@@ -28,10 +28,8 @@ function stable(value: unknown): string {
 
 /**
  * Session evidence key for the current engine.
- * Position stays in the key because this engine orders nodes by x.
- * Array order stays in the key because tied x positions and the first matching
- * component keep the original node order. Drop both only when the graph-driven
- * engine replaces that ordering.
+ * Position and array order stay in the key so two drawings that differ only in
+ * those fields remain distinct saved evidence.
  */
 export function evidenceIdentity(architecture: Architecture, testId: string, seed: number, scenarioId = ""): string {
   const nodes = architecture.nodes.map((node) => ({
@@ -74,20 +72,36 @@ function comparableResult(outcome: TestOutcome): string {
     visibility: outcome.visibility,
     passed: outcome.passed,
     checks: outcome.checks,
-    simulation: { ...outcome.simulation, architectureRevision: 0, id: "" },
+    engineVersion: outcomeEngineVersion(outcome) ?? null,
+    diagnostics: outcome.diagnostics ?? [],
+    simulation: outcome.simulation ? { ...outcome.simulation, architectureRevision: 0, id: "" } : null,
   });
 }
+
+const replayFreshness = new Map<string, EvidenceFreshness>();
 
 export function freshnessFromSavedResult(
   saved: TestOutcome,
   scenario: Scenario,
   architecture: Architecture,
 ): EvidenceFreshness {
-  if (saved.simulation.engineVersion !== ACTIVE_ENGINE_VERSION) return "stale";
+  if (!isCurrentEngineEvidence(saved)) return "stale";
   const test = [...scenario.publicTests, ...scenario.hiddenTests].find((item) => item.id === saved.testId);
   if (!test) return "stale";
-  const replay = evaluateScenarioTest(scenario, architecture, test, saved.simulation.seed);
-  return comparableResult(replay) === comparableResult(saved) ? "current" : "stale";
+  const seed = saved.simulation?.seed ?? saved.seed ?? 0;
+  const cacheKey = stable({
+    scenarioId: scenario.id,
+    testId: saved.testId,
+    seed,
+    architecture: evidenceIdentity(architecture, saved.testId, seed, scenario.id),
+    saved: comparableResult(saved),
+  });
+  const cached = replayFreshness.get(cacheKey);
+  if (cached) return cached;
+  const replay = evaluateScenarioTest(scenario, architecture, test, seed);
+  const freshness = comparableResult(replay) === comparableResult(saved) ? "current" : "stale";
+  replayFreshness.set(cacheKey, freshness);
+  return freshness;
 }
 
 function testsFor(scenario: Scenario, outcome: TestOutcome): ScenarioTest[] {
@@ -101,6 +115,10 @@ function architectureCheck(scenario: Scenario, outcome: TestOutcome, check: Chec
 
 export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDiagnosis = false): OutcomeDescription {
   const heading = outcome.passed ? `${outcome.name} holds` : `${outcome.name} fails`;
+  if (!outcome.simulation) {
+    const detail = (outcome.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated.";
+    return { heading, body: hideDiagnosis ? "The graph could not be simulated." : detail };
+  }
   if (hideDiagnosis) {
     const failed = outcome.checks.filter((check) => !check.passed);
     if (failed.length === 0) {
@@ -192,7 +210,7 @@ export function requirementVerdict(input: {
     const result = relevant.find((item) => item.testId === test.id);
     const freshness = input.freshnessByTest[test.id] ?? "stale";
     if (!result || freshness === "current") return [];
-    return [`at rev ${result.simulation.architectureRevision}`];
+    return result.simulation ? [`at rev ${result.simulation.architectureRevision}`] : [];
   });
   if (notes.length > 0 && ran.length > 0 && text !== "Not tested yet") text = `${text} ${notes[0]}`;
   return { text, tone, testId };
@@ -243,7 +261,7 @@ export function freshnessFor(
   scenario?: Scenario | null,
 ): EvidenceFreshness {
   if (!testId) return "current";
-  if (saved && saved.simulation.engineVersion !== ACTIVE_ENGINE_VERSION) return "stale";
+  if (saved && !isCurrentEngineEvidence(saved)) return "stale";
   if (keys[testId]) return evidenceFreshness(keys[testId], evidenceIdentity(architecture, testId, seed, scenarioId));
   if (saved && scenario) return freshnessFromSavedResult(saved, scenario, architecture);
   return saved ? "stale" : "current";

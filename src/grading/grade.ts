@@ -92,7 +92,7 @@ export function gradeAttempt(input: {
   );
 
   const failed = [...input.publicResults, ...hiddenResults].filter((result) => !result.passed);
-  const costUsd = [...input.publicResults, ...hiddenResults].reduce((sum, result) => sum + result.simulation.estimatedCostUsd, 0);
+  const costUsd = [...input.publicResults, ...hiddenResults].reduce((sum, result) => sum + (result.simulation?.estimatedCostUsd ?? 0), 0);
 
   return {
     overall,

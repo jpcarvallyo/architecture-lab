@@ -1,13 +1,10 @@
-# Graph engine activation readiness
+# Graph engine activation
 
-The active grader remains `src/grading/evaluate.ts`, which imports `runSimulation` from `src/simulation/engine.ts`. Graph results are calibration evidence only.
+The active grader is `src/grading/evaluate.ts`. `evaluateScenarioTest` calls `runGraphSimulation`, and `ACTIVE_ENGINE_VERSION` is `graph-timestep-v3`.
 
-## Grader switch, only after separate authorization
+A graph diagnostic or a null simulation fails the test. Metric checks record `simulation unavailable` and do not substitute zero metrics. Public and hidden tests use this same path.
 
-1. Point `evaluateScenarioTest` at `runGraphSimulation`.
-2. Set `ACTIVE_ENGINE_VERSION` to `graph-timestep-v3`.
-3. Treat a graph diagnostic or a null result as a failed test. Do not substitute zero metrics.
-4. Re-run public tests before grading when saved evidence is missing, stale, or stamped with another engine.
+Saved evidence is current only when it is stamped `graph-timestep-v3` on the outcome and, when a simulation is present, on the simulation. Missing, unstamped, stale, or foreign-engine public evidence is rerun before grading. Legacy `coordinate-timestep-v1` results stay readable and do not grade as current graph results.
 
 ## Rollback
 
@@ -16,4 +13,4 @@ The active grader remains `src/grading/evaluate.ts`, which imports `runSimulatio
 3. Leave saved graph-stamped results readable. They must not grade as current legacy evidence.
 4. Confirm `src/grading/evaluate.ts` imports `runSimulation` and does not import the graph engine.
 
-Thresholds are unchanged. Activation still requires separate founder authorization.
+Thresholds are unchanged.

@@ -201,9 +201,10 @@ export function runOfflineAssistant(input: {
           ? {
               name: latest.name,
               passed: latest.passed,
-              throughput: latest.simulation.throughput,
-              p95Ms: latest.simulation.p95Ms,
-              errorRate: latest.simulation.errorRate,
+              throughput: latest.simulation?.throughput ?? null,
+              p95Ms: latest.simulation?.p95Ms ?? null,
+              errorRate: latest.simulation?.errorRate ?? null,
+              diagnostic: latest.simulation ? null : (latest.diagnostics ?? []).map((item) => item.message).join(" ") || "The graph could not be simulated.",
               failedChecks: latest.checks.filter((check) => !check.passed).map((check) => check.label),
             }
           : null,

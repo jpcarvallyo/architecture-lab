@@ -116,7 +116,7 @@ export function Workspace() {
   const interviewTime = store.interviewLocked && scenario
     ? interviewClock(store.startedAt, scenario.durationMin, nowMs)
     : null;
-  const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
+  const sample = active?.simulation?.nodes.find((node) => node.nodeId === selected?.id);
   const collapsed = store.collapsed;
   const desktop = useDesktopLayout();
   const modeText = sessionModeText(store.interviewLocked, store.reviewUnlocked, store.mode);
