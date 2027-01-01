@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { conceptPagesOpen } from "../concepts/access";
 import { CONCEPTS, TRACK_LABEL, conceptById, type ConceptTrack } from "../concepts/library";
-import { CONCEPT_ROUTE_EVENT, conceptPath, parseConceptPath, writePath, type ConceptRoute } from "../concepts/routes";
+import { CONCEPT_ROUTE_EVENT, conceptHasLesson, conceptPath, parseConceptPath, writePath, type ConceptRoute } from "../concepts/routes";
 import { BACKPRESSURE } from "../learning/backpressure-lesson";
 import { useLabStore } from "../store/lab-store";
 import { BackpressureLesson } from "./lesson/BackpressureLesson";
+import { ConceptLesson } from "./lesson/ConceptLesson";
 import { ConceptHandbook } from "./ConceptHandbook";
 
 const TRACKS: ConceptTrack[] = ["distributed", "agentic", "frontend"];
@@ -29,6 +30,7 @@ export function ConceptsView() {
   const [lessonHeld, setLessonHeld] = useState(lessonOpen);
   if (lessonOpen && !lessonHeld) setLessonHeld(true);
   if (!lessonOpen && selectedId !== BACKPRESSURE.conceptId && lessonHeld) setLessonHeld(false);
+  const drillOpen = open && Boolean(selectedId && selectedId !== BACKPRESSURE.conceptId && conceptHasLesson(selectedId));
   const visible = useMemo(
     () => CONCEPTS.filter((concept) => track === "all" || concept.track === track),
     [track],
@@ -69,6 +71,33 @@ export function ConceptsView() {
         onCloseReference={() => go({ kind: "concept", id: selected.id, reference: false })}
         onBack={() => go({ kind: "library" })}
         onOpen={(id) => go({ kind: "concept", id, reference: false })}
+      />
+    );
+  }
+
+  if (selected && drillOpen) {
+    return (
+      <ConceptLesson
+        key={selected.id}
+        conceptId={selected.id}
+        reference={route.kind === "concept" && route.reference}
+        onReference={() => go({ kind: "concept", id: selected.id, reference: true })}
+        onCloseReference={() => go({ kind: "concept", id: selected.id, reference: false })}
+        onBack={() => go({ kind: "library" })}
+        onOpen={(id) => go({ kind: "concept", id, reference: false })}
+      />
+    );
+  }
+
+  if (selected && route.kind === "concept" && route.reference) {
+    return (
+      <ConceptHandbook
+        key={selected.id}
+        concept={selected}
+        onBack={() => go({ kind: "concept", id: selected.id, reference: false })}
+        backLabel="Back to the lesson"
+        onOpen={(id) => go({ kind: "concept", id, reference: false })}
+        extraActions={<Button variant="ghost" onClick={() => go({ kind: "library" })}>Concept library</Button>}
       />
     );
   }

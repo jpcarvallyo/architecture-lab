@@ -105,6 +105,7 @@ export function readLessonContext(context: unknown): { ok: true; context: Lesson
 
 export function lessonRequestBlocked(context: LessonCompanionContext): string | null {
   if (context.interviewLocked) return "A locked interview cannot use the lesson tutor.";
+  if (context.concept.title !== "Backpressure") return null;
   if (context.step === "predict" || context.step === "explain") return "This lesson step uses built-in tutoring only.";
   if (context.step === "watch" && !context.watchDone) return "This lesson step uses built-in tutoring only.";
   if (context.step === "apply" && !context.pickedRight) return "This lesson step uses built-in tutoring only.";

@@ -1,7 +1,8 @@
 import { BACKPRESSURE } from "../learning/backpressure-lesson";
+import { CONCEPT_DRILLS } from "../learning/concept-drills";
 import { conceptById } from "./library";
 
-const LESSON_IDS = new Set<string>([BACKPRESSURE.conceptId]);
+const LESSON_IDS = new Set<string>([BACKPRESSURE.conceptId, ...CONCEPT_DRILLS.map((drill) => drill.conceptId)]);
 
 export type ConceptRoute =
   | { kind: "none" }

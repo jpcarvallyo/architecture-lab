@@ -208,7 +208,7 @@ test("a locked interview shows no tutor and sends no request", async ({ page }) 
 });
 
 test("the handbook tutor answers from library text and has no show button", async ({ page }) => {
-  await page.goto("/concepts/isolation");
+  await page.goto("/concepts/isolation/reference");
   await expect(page.getByTestId("concept-page")).toBeVisible();
   await page.getByTestId("concept-tutor-toggle").click();
   await expect(page.getByTestId("lesson-tutor")).toBeVisible();

@@ -25,6 +25,24 @@ describe("lesson progress", () => {
     expect(replay.furthestStep).toBe(finished.furthestStep);
   });
 
+  it("clears drill picks on replay and keeps the explanation", () => {
+    const finished = finishLesson({
+      ...emptyProgress("idempotency"),
+      predictPick: 2,
+      revealedWatchSteps: 5,
+      triedFixes: [0, 1],
+      applyPicks: [0],
+      explanation: "A timeout means we do not know.",
+    }, today);
+    const replay = openLesson(finished);
+    expect(replay.predictPick).toBeNull();
+    expect(replay.revealedWatchSteps).toBe(0);
+    expect(replay.triedFixes).toEqual([]);
+    expect(replay.applyPicks).toEqual([]);
+    expect(replay.explanation).toBe("A timeout means we do not know.");
+    expect(replay.review).toEqual(finished.review);
+  });
+
   it("keeps an unfinished guess when the lesson is reopened", () => {
     const guess = Array.from({ length: 61 }, () => 8);
     const open = openLesson(recordGuess(emptyProgress("backpressure"), guess));

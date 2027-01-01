@@ -14,6 +14,12 @@ export interface LessonProgress {
   tickedIdeas: string[];
   review: ReviewState | null;
   ideaAskedAt: Record<string, string>;
+  /** Concept-drill lessons. Optional so saved backpressure progress still loads. */
+  predictPick?: number | null;
+  revealedWatchSteps?: number;
+  triedFixes?: number[];
+  applyPicks?: number[];
+  missedIdeas?: string[];
 }
 
 export function emptyProgress(conceptId: string): LessonProgress {
@@ -28,6 +34,11 @@ export function emptyProgress(conceptId: string): LessonProgress {
     tickedIdeas: [],
     review: null,
     ideaAskedAt: {},
+    predictPick: null,
+    revealedWatchSteps: 0,
+    triedFixes: [],
+    applyPicks: [],
+    missedIdeas: [],
   };
 }
 
@@ -47,10 +58,18 @@ export function visitStep(progress: LessonProgress, step: number): LessonProgres
   return { ...progress, currentStep: step };
 }
 
-/** Reopening a finished lesson clears the chart and keeps the saved explanation and review. */
+/** Reopening a finished lesson clears the chart and drill picks, and keeps the saved explanation and review. */
 export function openLesson(progress: LessonProgress): LessonProgress {
   if (!progress.review) return progress;
-  return { ...progress, currentStep: 0, guess: null };
+  return {
+    ...progress,
+    currentStep: 0,
+    guess: null,
+    predictPick: null,
+    revealedWatchSteps: 0,
+    triedFixes: [],
+    applyPicks: [],
+  };
 }
 
 /** Finishing creates the first review only when the concept does not already have one. */

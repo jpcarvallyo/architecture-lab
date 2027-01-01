@@ -256,6 +256,7 @@ test("a related link opens the backpressure lesson", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Concepts", exact: true }).click();
   await page.getByTestId("concept-open-isolation").click();
+  await page.getByTestId("lesson-reference").click();
   await page.getByTestId("concept-related-backpressure").click();
   await expect(page.getByTestId("lesson-step-heading")).toHaveText("Work arrives faster than it gets done. What happens to the wait?");
   await expect(page.getByTestId("lesson-reference")).toBeVisible();

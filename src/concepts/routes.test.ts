@@ -7,11 +7,12 @@ describe("concept routes", () => {
     expect(parseConceptPath("/concepts/backpressure")).toEqual({ kind: "concept", id: "backpressure", reference: false });
     expect(parseConceptPath("/concepts/backpressure/reference")).toEqual({ kind: "concept", id: "backpressure", reference: true });
     expect(parseConceptPath("/concepts/idempotency")).toEqual({ kind: "concept", id: "idempotency", reference: false });
+    expect(parseConceptPath("/concepts/idempotency/reference")).toEqual({ kind: "concept", id: "idempotency", reference: true });
   });
 
-  it("treats unknown ids and reference pages without a lesson as the library", () => {
+  it("treats unknown ids and unknown extra path parts as the library", () => {
     expect(parseConceptPath("/concepts/not-a-concept")).toEqual({ kind: "library" });
-    expect(parseConceptPath("/concepts/idempotency/reference")).toEqual({ kind: "library" });
+    expect(parseConceptPath("/concepts/idempotency/notes")).toEqual({ kind: "library" });
     expect(parseConceptPath("/progress")).toEqual({ kind: "none" });
     expect(parseConceptPath("/")).toEqual({ kind: "none" });
   });

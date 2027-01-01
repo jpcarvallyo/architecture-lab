@@ -46,6 +46,11 @@ function snapshot(progress: LessonProgress): LessonProgress {
     tickedIdeas: [...progress.tickedIdeas],
     ideaAskedAt: { ...progress.ideaAskedAt },
     review: progress.review ? { ...progress.review } : null,
+    predictPick: progress.predictPick ?? null,
+    revealedWatchSteps: progress.revealedWatchSteps ?? 0,
+    triedFixes: [...(progress.triedFixes ?? [])],
+    applyPicks: [...(progress.applyPicks ?? [])],
+    missedIdeas: [...(progress.missedIdeas ?? [])],
   };
 }
 
