@@ -1203,6 +1203,153 @@ describe("graph engine review regressions", () => {
     expect(protectedTimeout?.safeResolutions).toBe(1);
   });
 
+  it("keeps context and budget limits on the path that actually carried the run", () => {
+    const contextGraph = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "harness-a", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "harness-b", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "context", type: "context-manager", config: { contextCapacity: 4000 } },
+        { key: "llm", type: "llm-provider", config: { contextCapacity: 128000, requestsPerMinute: 6000, maxConcurrency: 40, processingMs: 20 } },
+      ],
+      [
+        ["client", "harness-a"],
+        ["client", "harness-b"],
+        ["harness-a", "context"],
+        ["context", "llm"],
+        ["harness-b", "llm"],
+      ],
+    );
+    const contextLoad = { agentRunsPerSec: 2, tokensPerRun: 1000, durationSec: 5 };
+    const measureContext = (architecture: Architecture) =>
+      runGraphSimulation({
+        architecture,
+        workload: workload(contextLoad),
+        fault: noFault,
+        seed: 7,
+        track: "agentic",
+      });
+    const contextRun = measureContext(contextGraph);
+    const contextReversed = measureContext({ ...contextGraph, nodes: [...contextGraph.nodes].reverse() });
+    const contextRemapped = measureContext(remapIds(contextGraph));
+    expect(contextRun.completedOriginal).toBe(5);
+    expect(contextRun.failedOriginal).toBe(5);
+    expect(contextRun.result?.contextOverflows).toBe(5);
+    expect(contextReversed.completedOriginal).toBe(contextRun.completedOriginal);
+    expect(contextReversed.failedOriginal).toBe(contextRun.failedOriginal);
+    expect(contextReversed.result?.contextOverflows).toBe(contextRun.result?.contextOverflows);
+    expect(contextRemapped.completedOriginal).toBe(contextRun.completedOriginal);
+    expect(contextRemapped.failedOriginal).toBe(contextRun.failedOriginal);
+    expect(contextRemapped.result?.contextOverflows).toBe(contextRun.result?.contextOverflows);
+
+    const budgetGraph = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "harness-a", type: "agent-harness", config: { tokenBudget: 1000, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "harness-b", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "llm", type: "llm-provider", config: { contextCapacity: 128000, requestsPerMinute: 6000, maxConcurrency: 40, processingMs: 20 } },
+      ],
+      [
+        ["client", "harness-a"],
+        ["client", "harness-b"],
+        ["harness-a", "llm"],
+        ["harness-b", "llm"],
+      ],
+    );
+    const measureBudget = (architecture: Architecture) =>
+      runGraphSimulation({
+        architecture,
+        workload: workload(contextLoad),
+        fault: noFault,
+        seed: 7,
+        track: "agentic",
+      });
+    const budgetRun = measureBudget(budgetGraph);
+    const budgetReversed = measureBudget({ ...budgetGraph, nodes: [...budgetGraph.nodes].reverse() });
+    const budgetRemapped = measureBudget(remapIds(budgetGraph));
+    expect(budgetRun.completedOriginal).toBe(6);
+    expect(budgetRun.failedOriginal).toBe(4);
+    expect(budgetRun.result?.tokenConsumption).toBe(6000);
+    expect(budgetReversed.completedOriginal).toBe(budgetRun.completedOriginal);
+    expect(budgetReversed.failedOriginal).toBe(budgetRun.failedOriginal);
+    expect(budgetReversed.result?.tokenConsumption).toBe(budgetRun.result?.tokenConsumption);
+    expect(budgetRemapped.completedOriginal).toBe(budgetRun.completedOriginal);
+    expect(budgetRemapped.failedOriginal).toBe(budgetRun.failedOriginal);
+    expect(budgetRemapped.result?.tokenConsumption).toBe(budgetRun.result?.tokenConsumption);
+
+    const sharedBudget = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "harness-a", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "harness-b", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "budget", type: "token-budget", config: { tokenBudget: 1000 } },
+        { key: "llm", type: "llm-provider", config: { contextCapacity: 128000, requestsPerMinute: 6000, maxConcurrency: 40, processingMs: 20 } },
+      ],
+      [
+        ["client", "harness-a"],
+        ["client", "harness-b"],
+        ["harness-a", "llm"],
+        ["harness-a", "budget"],
+        ["harness-b", "llm"],
+        ["harness-b", "budget"],
+      ],
+    );
+    const shared = measureBudget(sharedBudget);
+    expect(shared.completedOriginal).toBe(1);
+    expect(shared.failedOriginal).toBe(9);
+    expect(shared.result?.tokenConsumption).toBe(1000);
+  });
+
+  it("enforces a per-tenant rate across every microstep in the tick", () => {
+    const architecture = buildGraph(
+      [
+        { key: "client", type: "client" },
+        {
+          key: "worker",
+          type: "worker",
+          config: {
+            replicas: 1,
+            capacityPerReplica: 100,
+            maxConcurrency: 100,
+            perTenantLimit: 1,
+            fairScheduling: true,
+            scheduling: "fair",
+            failureProbability: 0,
+          },
+        },
+        { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+      ],
+      [
+        ["client", "worker"],
+        ["worker", "db"],
+      ],
+    );
+    const load = { arrivalRps: 20, durationSec: 5, readRatio: 1, writeRatio: 0, tenants: 1 };
+    const measure = (graph: Architecture) =>
+      runGraphSimulation({
+        architecture: graph,
+        workload: workload(load),
+        fault: noFault,
+        seed: 7,
+        track: "distributed",
+      });
+    const outcome = measure(architecture);
+    const reversed = measure({ ...architecture, nodes: [...architecture.nodes].reverse() });
+    const remapped = measure(remapIds(architecture));
+    const worker = outcome.result?.nodes.find((node) => node.type === "worker");
+    const database = outcome.result?.nodes.find((node) => node.type === "postgres");
+    expect(outcome.completedOriginal).toBe(5);
+    expect(outcome.pendingOriginal).toBe(95);
+    expect(outcome.conservation.ingress).toBe(100);
+    expect(outcome.conservation.maxAbsError).toBeLessThanOrEqual(1e-6);
+    expect(worker?.throughput).toBe(1);
+    expect(database?.throughput).toBe(1);
+    expect(reversed.completedOriginal).toBe(outcome.completedOriginal);
+    expect(reversed.pendingOriginal).toBe(outcome.pendingOriginal);
+    expect(remapped.completedOriginal).toBe(outcome.completedOriginal);
+    expect(remapped.pendingOriginal).toBe(outcome.pendingOriginal);
+  });
+
   it("exercises public and hidden checks for all three scenario tracks", () => {
     for (const scenario of SCENARIOS) {
       const architecture =

@@ -34,6 +34,8 @@ interface Cohort {
   availableTick: number;
   availableMicrostep: number;
   sawAsync: boolean;
+  contextIds: string[];
+  budgetIds: string[];
 }
 
 interface Origin {
@@ -132,14 +134,34 @@ function stableNodeKey(graph: CompiledGraph, node: CompiledNode): string {
 }
 
 function cloneCohort(cohort: Cohort, amount: number): Cohort {
-  return { ...cohort, amount };
+  return { ...cohort, amount, contextIds: [...cohort.contextIds], budgetIds: [...cohort.budgetIds] };
+}
+
+function rememberId(ids: string[], id: string): string[] {
+  return ids.includes(id) ? ids : [...ids, id];
+}
+
+function governCohort(cohort: Cohort, node: CompiledNode, graph: CompiledGraph): Cohort {
+  let contextIds = cohort.contextIds;
+  let budgetIds = cohort.budgetIds;
+  if (node.type === "context-manager") contextIds = rememberId(contextIds, node.id);
+  const budgetNode =
+    node.type === "token-budget" || node.type === "agent-harness" || node.type === "agent-orchestrator" || node.type === "specialized-agent";
+  if (budgetNode && node.config.tokenBudget > 0) budgetIds = rememberId(budgetIds, node.id);
+  if (node.mode === "staged") {
+    for (const successorId of node.successorIds) {
+      const successor = graph.nodes.find((item) => item.id === successorId);
+      if (successor?.type === "token-budget" && successor.config.tokenBudget > 0) budgetIds = rememberId(budgetIds, successor.id);
+    }
+  }
+  return { ...cohort, contextIds, budgetIds };
 }
 
 function fairScheduling(node: CompiledNode): boolean {
   return node.config.fairScheduling || node.config.scheduling === "fair" || node.config.perTenantLimit > 0;
 }
 
-function allocateService(cohorts: Cohort[], serveAmount: number, node: CompiledNode): number[] {
+function allocateService(cohorts: Cohort[], serveAmount: number, node: CompiledNode, used: Map<string, number>): number[] {
   const shares = cohorts.map(() => 0);
   const total = cohorts.reduce((sum, cohort) => sum + cohort.amount, 0);
   if (total <= CONSERVATION_EPSILON || serveAmount <= CONSERVATION_EPSILON) return shares;
@@ -154,6 +176,7 @@ function allocateService(cohorts: Cohort[], serveAmount: number, node: CompiledN
   });
   const demandOf = (indexes: number[]) => indexes.reduce((sum, index) => sum + cohorts[index].amount, 0);
   const cap = node.config.perTenantLimit > 0 ? node.config.perTenantLimit * TICK_SEC : Number.POSITIVE_INFINITY;
+  const roomOf = (id: string, already: number) => Math.max(0, cap - (used.get(id) ?? 0) - already);
   const quotas = new Map<string, number>();
   let remaining = Math.min(serveAmount, total);
   const tenantIds = [...groups.keys()];
@@ -165,7 +188,7 @@ function allocateService(cohorts: Cohort[], serveAmount: number, node: CompiledN
       for (const id of active) {
         const indexes = groups.get(id) ?? [];
         const already = quotas.get(id) ?? 0;
-        const room = Math.min(demandOf(indexes) - already, cap - already);
+        const room = Math.min(demandOf(indexes) - already, roomOf(id, already));
         const grant = Math.max(0, Math.min(room, slice));
         quotas.set(id, already + grant);
         remaining -= grant;
@@ -176,7 +199,7 @@ function allocateService(cohorts: Cohort[], serveAmount: number, node: CompiledN
   } else {
     const ordered = tenantIds.sort((a, b) => Number(a.startsWith("light-")) - Number(b.startsWith("light-")) || a.localeCompare(b));
     for (const id of ordered) {
-      const grant = Math.max(0, Math.min(demandOf(groups.get(id) ?? []), cap, remaining));
+      const grant = Math.max(0, Math.min(demandOf(groups.get(id) ?? []), roomOf(id, 0), remaining));
       quotas.set(id, grant);
       remaining -= grant;
     }
@@ -190,6 +213,7 @@ function allocateService(cohorts: Cohort[], serveAmount: number, node: CompiledN
       shares[index] = Math.min(cohorts[index].amount, share);
       assigned += shares[index];
     });
+    if (node.config.perTenantLimit > 0) used.set(id, (used.get(id) ?? 0) + assigned);
   }
   return shares;
 }
@@ -258,30 +282,20 @@ export function runCompiledGraph(
   const usedContext = 6000 + workload.tokensPerRun + toolTokens + (fault.kind === "context-overflow" ? 20000 : 0);
   const tokensPerExecutedRun = workload.tokensPerRun + toolTokens * 0.15;
   const budgetUsed = new Map<string, number>();
-  const reaches = (fromId: string, toId: string) => canReachNode(graph, fromId, toId);
-  const pathWindow = (provider: CompiledNode) => {
-    const managers = liveNodes.filter((node) => node.type === "context-manager" && reaches(node.id, provider.id));
+  const budgetScale = Math.max(1, duration / 10);
+  const pathWindow = (provider: CompiledNode, cohort: Cohort) => {
+    const managers = cohort.contextIds
+      .map((id) => nodes.get(id))
+      .filter((node): node is CompiledNode => node?.type === "context-manager");
     const capacities = [provider.config.contextCapacity, ...managers.map((node) => node.config.contextCapacity)].filter((capacity) => capacity > 0);
     const rawWindow = capacities.length > 0 ? Math.min(...capacities) : 128000;
     return fault.kind === "context-overflow" && managers.length === 0 ? Math.round(rawWindow * 0.2) : rawWindow;
   };
-  const pathBudget = (provider: CompiledNode) => {
-    const controls = liveNodes.filter((node) => {
-      if (node.type !== "token-budget" && node.type !== "agent-harness") return false;
-      if (node.config.tokenBudget <= 0) return false;
-      if (reaches(node.id, provider.id)) return true;
-      return liveNodes.some(
-        (agent) =>
-          (agent.type === "agent-harness" || agent.type === "agent-orchestrator" || agent.type === "specialized-agent") &&
-          reaches(agent.id, node.id) &&
-          reaches(agent.id, provider.id),
-      );
-    });
-    if (controls.length === 0) return { key: "", limit: 0 };
-    const limit = Math.min(...controls.map((node) => node.config.tokenBudget)) * Math.max(1, duration / 10);
-    const key = controls.map((node) => node.id).sort((a, b) => a.localeCompare(b)).join("|");
-    return { key, limit };
-  };
+  const pathBudgets = (cohort: Cohort) =>
+    cohort.budgetIds
+      .map((id) => nodes.get(id))
+      .filter((node): node is CompiledNode => Boolean(node && node.config.tokenBudget > 0))
+      .map((node) => ({ id: node.id, limit: node.config.tokenBudget * budgetScale }));
 
   const syncTerminal = (origin: Origin) => {
     origin.completed = origin.completedAmount > CONSERVATION_EPSILON && outstandingAmount(origin) <= CONSERVATION_EPSILON && origin.failedAmount <= CONSERVATION_EPSILON;
@@ -416,8 +430,10 @@ export function runCompiledGraph(
     }
 
     const remaining = new Map<string, number>();
+    const tenantUsed = new Map<string, Map<string, number>>();
     for (const node of graph.nodes) {
       remaining.set(node.id, tickCapacity(node, now, fault, downUntil.get(node.id) ?? 0));
+      tenantUsed.set(node.id, new Map());
     }
 
     const arrivalBase =
@@ -485,6 +501,8 @@ export function runCompiledGraph(
             availableTick: tick,
             availableMicrostep: 0,
             sawAsync: false,
+            contextIds: [],
+            budgetIds: [],
           });
           parcelsTick += 1;
         });
@@ -555,7 +573,7 @@ export function runCompiledGraph(
           }
           const take = Math.min(offered, grantedTotal);
           if (offered > 0 && take > 0) {
-            const shares = allocateService(snapshot, take, node);
+            const shares = allocateService(snapshot, take, node, tenantUsed.get(node.id) ?? new Map());
             snapshot.forEach((cohort, index) => {
               const share = shares[index] ?? 0;
               if (share <= CONSERVATION_EPSILON) return;
@@ -608,10 +626,11 @@ export function runCompiledGraph(
         }
         const admissibleAmount = admissible.reduce((sum, cohort) => sum + cohort.amount, 0);
         const serveAmount = Math.min(admissibleAmount, Math.max(0, capacity));
-        remaining.set(node.id, Math.max(0, capacity - serveAmount));
         const served: Cohort[] = [];
+        let grantedAmount = 0;
         if (admissibleAmount > 0 && serveAmount > 0) {
-          const shares = allocateService(admissible, serveAmount, node);
+          const shares = allocateService(admissible, serveAmount, node, tenantUsed.get(node.id) ?? new Map());
+          grantedAmount = shares.reduce((sum, share) => sum + share, 0);
           admissible.forEach((cohort, index) => {
             const share = shares[index] ?? 0;
             if (share <= CONSERVATION_EPSILON) return;
@@ -638,11 +657,12 @@ export function runCompiledGraph(
             }
           });
         }
-        stat.processed += serveAmount;
-        stat.latencyMs = node.config.processingMs + (admissibleAmount > serveAmount ? node.config.processingMs : 0);
+        remaining.set(node.id, Math.max(0, capacity - grantedAmount));
+        stat.processed += grantedAmount;
+        stat.latencyMs = node.config.processingMs + (admissibleAmount > grantedAmount ? node.config.processingMs : 0);
         servedByNode.set(node.id, served);
         if ((node.type === "postgres" || node.type === "sharded-db" || node.type === "read-replica") && live.has(node.id)) {
-          databaseDemand += serveAmount;
+          databaseDemand += grantedAmount;
         }
       }
 
@@ -677,7 +697,8 @@ export function runCompiledGraph(
         }
       }
 
-      function routeServed(node: CompiledNode, cohort: Cohort) {
+      function routeServed(node: CompiledNode, incoming: Cohort) {
+        const cohort = governCohort(incoming, node, graph);
         const origin = origins.find((item) => item.causationId === cohort.causationId);
         if (cohort.sawAsync && origin) origin.sawAsync = true;
         if (node.mode === "reject") {
@@ -843,10 +864,21 @@ export function runCompiledGraph(
         }
         if (track === "agentic" && node.type === "llm-provider") {
           let amount = cohort.amount;
-          const budget = pathBudget(node);
-          const consumed = budgetUsed.get(budget.key) ?? 0;
-          if (budget.limit > 0 && tokensPerExecutedRun > 0) {
-            const affordable = Math.max(0, budget.limit - consumed) / tokensPerExecutedRun;
+          const budgets = pathBudgets(cohort);
+          if (budgets.some((budget) => nodes.get(budget.id) == null)) {
+            diagnostics.push({
+              code: "UNMODELED_AGENT_PATH",
+              message: "An agent run carried a budget identity that is not on the compiled graph.",
+              nodeId: node.id,
+              edgeId: null,
+            });
+            return;
+          }
+          if (budgets.length > 0 && tokensPerExecutedRun > 0) {
+            const affordable = Math.min(
+              amount,
+              ...budgets.map((budget) => Math.max(0, budget.limit - (budgetUsed.get(budget.id) ?? 0)) / tokensPerExecutedRun),
+            );
             if (affordable <= CONSERVATION_EPSILON) {
               budgetLimited = true;
               markFailure(cohort);
@@ -860,9 +892,18 @@ export function runCompiledGraph(
           }
           const spent = amount * tokensPerExecutedRun;
           tokenConsumption += spent;
-          if (budget.key) budgetUsed.set(budget.key, consumed + spent);
+          for (const budget of budgets) budgetUsed.set(budget.id, (budgetUsed.get(budget.id) ?? 0) + spent);
           const executed = cloneCohort(cohort, amount);
-          if (usedContext > pathWindow(node)) {
+          if (cohort.contextIds.some((id) => nodes.get(id)?.type !== "context-manager")) {
+            diagnostics.push({
+              code: "UNMODELED_AGENT_PATH",
+              message: "An agent run carried a context identity that is not on the compiled graph.",
+              nodeId: node.id,
+              edgeId: null,
+            });
+            return;
+          }
+          if (usedContext > pathWindow(node, cohort)) {
             contextOverflows += amount;
             markFailure(executed);
             return;
