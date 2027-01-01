@@ -46,6 +46,7 @@ export function useConceptTutor(concept: Concept, builtInOnly = false) {
   }
 
   if (interviewClosed && open) setOpen(false);
+  if (!modelOptIn && thinking) setThinking(false);
 
   useEffect(() => {
     if (wasOpen.current && !open) {
