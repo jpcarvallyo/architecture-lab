@@ -37,12 +37,22 @@ export function LabEdge({
         id={id}
         path={path}
         markerEnd={markerEnd}
+        interactionWidth={20}
         style={{
           stroke: "var(--muted-foreground)",
           strokeWidth: 1.5,
           strokeDasharray: data?.kind === "async" ? "5 4" : undefined,
         }}
       />
+      {sourceY === targetY && (
+        <path
+          d={`M ${labelX} ${labelY - 10} L ${labelX} ${labelY + 10}`}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={20}
+          className="react-flow__edge-interaction"
+        />
+      )}
       {boundaryName && (
         <line
           x1={labelX}

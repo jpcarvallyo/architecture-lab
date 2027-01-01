@@ -29,8 +29,7 @@ async function buildSmallWorkers(page: import("@playwright/test").Page) {
   await page.getByRole("button", { name: "Mark async" }).click();
   await page.getByTestId("node-Background worker").click();
   const inspector = page.getByTestId("inspector-panel");
-  await inspector.locator("label", { hasText: /^replicas/ }).locator("input").fill("2");
-  await inspector.locator("label", { hasText: /^capacityPerReplica/ }).locator("input").fill("200");
+  await inspector.locator("label", { hasText: /^Capacity per replica/ }).locator("input").fill("200");
 }
 
 test("interview hides diagnosis and restores it after assessment", async ({ page }) => {
@@ -47,6 +46,8 @@ test("interview hides diagnosis and restores it after assessment", async ({ page
   await expect(page.getByTestId("failed-check").first()).not.toContainText("constraint missing");
   await expect(page.getByTestId("simulation-panel")).not.toContainText("Origin:");
   await expect(page.getByTestId("simulation-panel")).not.toContainText("over capacity");
+  await expect(page.getByTestId("simulation-panel")).not.toContainText("can't keep up");
+  await expect(page.getByTestId("simulation-panel")).not.toContainText("Work is waiting");
   await expect(page.getByTestId("node-Background worker")).not.toHaveAttribute("aria-label", /over capacity|down/);
   await expect(page.getByText("Database primary failure")).toHaveCount(0);
   await expect(page.getByText("Sustained overload")).toHaveCount(0);
@@ -58,7 +59,8 @@ test("interview hides diagnosis and restores it after assessment", async ({ page
   await page.getByTestId("open-review").click();
   await page.getByTestId("run-dp-peak").click();
   await expect(page.getByTestId("failed-check").first()).toContainText("failure shows up", { timeout: 20_000 });
-  await expect(page.getByTestId("simulation-panel")).toContainText("over capacity");
+  await expect(page.getByTestId("simulation-panel")).toContainText("can't keep up");
+  await expect(page.getByTestId("simulation-panel")).toContainText("Work is waiting");
 });
 
 test("invalid hidden-test selection stays unnamed before the report", async ({ page }) => {

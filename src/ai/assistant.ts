@@ -187,7 +187,7 @@ export function runOfflineAssistant(input: {
       return { reply: interviewAssistanceReply(input.scenario), architecture, mutations, assumptions };
     }
     return {
-      reply: designSenseReply(input.scenario, input.results ?? [], Boolean(input.reviewUnlocked)),
+      reply: designSenseReply(input.scenario, input.results ?? [], Boolean(input.reviewUnlocked), architecture),
       architecture,
       mutations,
       assumptions,
@@ -235,7 +235,7 @@ export function runOfflineAssistant(input: {
   };
 }
 
-function designSenseReply(scenario: Scenario | null, results: TestOutcome[], reviewUnlocked: boolean): string {
+function designSenseReply(scenario: Scenario | null, results: TestOutcome[], reviewUnlocked: boolean, architecture: Architecture): string {
   const visible = results.filter((result) => result.visibility !== "hidden" || reviewUnlocked);
   const latest = visible.at(-1) ?? null;
   if (!latest) return "No simulation results yet. Run a public test, then ask whether the design makes sense.";
@@ -243,7 +243,7 @@ function designSenseReply(scenario: Scenario | null, results: TestOutcome[], rev
   const failedRequirements = [...new Set(latest.checks.filter((check) => !check.passed).map((check) => {
     return scenario.requirements.find((requirement) => requirement.id === check.requirementId)?.text ?? check.label;
   }))];
-  const described = describeOutcome(latest, scenario);
+  const described = describeOutcome(latest, scenario, false, architecture);
   if (latest.passed) {
     return `${latest.name} met the public checks. Which requirement should this design satisfy next?`;
   }

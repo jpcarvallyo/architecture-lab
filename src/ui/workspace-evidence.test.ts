@@ -305,7 +305,7 @@ describe("progress step", () => {
 describe("describeOutcome", () => {
   it("names a saturated worker on the failing peak fixture and does not call throughput a maximum", () => {
     const { scenario, outcome } = publicOutcome("document-processing", fixture("document-processing-2-workers"), "dp-peak");
-    const described = describeOutcome(outcome, scenario);
+    const described = describeOutcome(outcome, scenario, false, fixture("document-processing-2-workers"));
     const saturated = outcome.simulation?.nodes.find((node) => node.health === "saturated");
     expect(outcome.passed).toBe(false);
     expect(saturated).toBeTruthy();
@@ -315,7 +315,28 @@ describe("describeOutcome", () => {
     expect(described.heading).not.toMatch(/fails at/i);
     const failed = outcome.checks.find((check) => !check.passed);
     expect(described.body).not.toContain(failed?.actual ?? "missing-actual");
-    expect(described.body).not.toMatch(/p95Ms|constraint missing|one of:/);
+    expect(described.body).not.toMatch(/p95Ms|constraint missing|one of:|Engine origin/);
+    expect(described.body.startsWith(saturated?.label ?? "missing")).toBe(true);
+  });
+
+  it("leads a three-worker peak failure with the configured worker capacity", () => {
+    const architecture = structuredClone(fixture("document-processing-2-workers"));
+    const worker = architecture.nodes.find((node) => node.type === "worker");
+    if (!worker) throw new Error("worker");
+    worker.config.replicas = 3;
+    worker.config.capacityPerReplica = 200;
+    worker.config.maxConcurrency = 600;
+    const { scenario, outcome } = publicOutcome("document-processing", architecture, "dp-peak");
+    const described = describeOutcome(outcome, scenario, false, architecture);
+    expect(outcome.passed).toBe(false);
+    expect(described.body.startsWith(`${worker.label} can't keep up. It handles 600/s and 900/s arrive.`)).toBe(true);
+    const origin = outcome.simulation?.nodes.find((node) => node.label === worker.label);
+    expect(origin?.health).not.toBe("saturated");
+    expect(origin?.queueDepth ?? 0).toBeGreaterThan(0);
+    expect(described.body).toContain(`Work is waiting at ${worker.label}.`);
+    expect(described.body).not.toMatch(/Engine origin/);
+    const hidden = describeOutcome(outcome, scenario, true, architecture);
+    expect(hidden.body).not.toMatch(/can't keep up|Engine origin|Work is waiting/);
   });
 
   it("keeps a 2501 ms failure distinguishable in the outcome summary", () => {

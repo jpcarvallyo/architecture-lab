@@ -87,7 +87,7 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
         title={accessibleName}
       >
         <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
-        <span className="w-full text-center font-medium leading-tight break-words" style={{ fontSize: nameSize }}>
+        <span className="w-full text-center font-medium leading-tight break-normal [overflow-wrap:normal] [hyphens:none]" style={{ fontSize: Math.min(nameSize, 11) }}>
           {data.label}
         </span>
         <span className="font-mono text-[14px] leading-none" data-testid={`node-state-${data.label}`} aria-hidden>
@@ -99,7 +99,7 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
   }
 
   return (
-    <div className="relative" style={{ width: 152 }}>
+    <div className="relative" style={{ width: 176 }}>
       {Array.from({ length: stack }, (_, index) => (
         <span
           key={index}
@@ -118,7 +118,7 @@ export function LabNode({ data, selected }: NodeProps<LabFlowNode>) {
         aria-label={accessibleName}
       >
         <Handle type="target" position={Position.Left} data-testid={`handle-target-${data.label}`} />
-        <div className="w-full font-medium leading-[1.3] break-words text-card-foreground" style={{ fontSize: nameSize }}>
+        <div className="w-full font-medium leading-[1.3] break-normal [overflow-wrap:normal] [hyphens:none] text-card-foreground" style={{ fontSize: nameSize }}>
           {data.label}
         </div>
         {band === "compact" && showDetail && (data.diagnosisHidden || visibleStateWords(data.health)) && (

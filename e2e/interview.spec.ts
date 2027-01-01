@@ -31,15 +31,16 @@ test("document processing interview loop survives reload", async ({ page }) => {
 
   await page.getByTestId("node-Background worker").click();
   const inspector = page.getByTestId("inspector-panel");
-  await inspector.locator("label", { hasText: /^replicas/ }).locator("input").fill("2");
-  await inspector.locator("label", { hasText: /^capacityPerReplica/ }).locator("input").fill("200");
+  await inspector.locator("label", { hasText: /^Capacity per replica/ }).locator("input").fill("200");
   await page.getByTestId("run-dp-peak").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Failed", { timeout: 20_000 });
   await expect(page.getByTestId("failed-check").first()).toBeVisible();
 
   await page.getByTestId("node-Background worker").click();
-  await inspector.locator("label", { hasText: /^replicas/ }).locator("input").fill("8");
-  await inspector.locator("label", { hasText: /^capacityPerReplica/ }).locator("input").fill("200");
+  for (let step = 0; step < 6; step += 1) {
+    await inspector.getByRole("button", { name: "Increase replicas" }).click();
+  }
+  await inspector.locator("label", { hasText: /^Capacity per replica/ }).locator("input").fill("200");
   await page.getByTestId("run-dp-peak").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Passed", { timeout: 20_000 });
 
@@ -331,7 +332,8 @@ async function startEditedPeak(page: import("@playwright/test").Page) {
   await page.getByTestId("run-dp-peak").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Peak load");
   await page.getByTestId("node-Background worker").click();
-  await page.getByTestId("inspector-panel").locator("label", { hasText: /^replicas/ }).locator("input").fill("4");
+  await page.getByTestId("inspector-panel").getByRole("button", { name: "Increase replicas" }).click();
+  await page.getByTestId("inspector-panel").getByRole("button", { name: "Increase replicas" }).click();
   await expect(page.getByText("Peak load results are from rev")).toBeVisible();
 }
 

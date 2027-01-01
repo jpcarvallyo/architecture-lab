@@ -64,35 +64,26 @@ function formatP95Places(ms: number, places: number): string {
   return `${minutes} min ${trimPlaces(remainder, places)} s`;
 }
 
-function parseShownP95(shown: string): number | null {
-  const minutes = shown.match(/^(\d+) min(?: (\d+(?:\.\d+)?) s)?$/);
-  if (minutes) return (Number(minutes[1]) * 60 + Number(minutes[2] ?? 0)) * 1000;
-  const seconds = shown.match(/^(\d+(?:\.\d+)?) s$/);
-  if (seconds) return Number(seconds[1]) * 1000;
-  const millis = shown.match(/^(\d+(?:\.\d+)?) ms$/);
-  if (millis) return Number(millis[1]);
-  return null;
-}
-
-function p95HidesValue(ms: number, shown: string): boolean {
-  if (shown === "60 s" || shown.endsWith(" 60 s")) return true;
-  const parsed = parseShownP95(shown);
-  return parsed === null || Math.abs(parsed - ms) > 1e-6;
-}
-
-function formatP95Stable(ms: number): string {
+function formatP95AtMostOneDecimal(ms: number): string {
   if (!Number.isFinite(ms)) return "Never";
-  for (let places = 1; places <= 6; places += 1) {
-    const shown = formatP95Places(ms, places);
-    if (!p95HidesValue(ms, shown)) return shown;
+  const shown = formatP95Places(ms, 1);
+  if (shown === "60 s" || shown.endsWith(" 60 s")) {
+    for (let places = 2; places <= 6; places += 1) {
+      const precise = formatP95Places(ms, places);
+      if (precise !== "60 s" && !precise.endsWith(" 60 s")) return precise;
+    }
   }
-  return `${ms} ms`;
+  return shown;
 }
 
 export function formatP95(ms: number, peer?: number): string {
-  const shown = formatP95Stable(ms);
+  const shown = formatP95AtMostOneDecimal(ms);
   if (peer === undefined || peer === ms || !Number.isFinite(peer)) return shown;
-  if (shown !== formatP95Stable(peer)) return shown;
+  if (shown !== formatP95AtMostOneDecimal(peer)) return shown;
+  for (let places = 2; places <= 6; places += 1) {
+    const precise = formatP95Places(ms, places);
+    if (precise !== formatP95Places(peer, places)) return precise;
+  }
   return `${ms} ms`;
 }
 

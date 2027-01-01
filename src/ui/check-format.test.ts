@@ -87,6 +87,7 @@ describe("check value formatter", () => {
     expect(formatP95(102.4)).toBe("102.4 ms");
     expect(formatP95(1000)).toBe("1 s");
     expect(formatP95(2500)).toBe("2.5 s");
+    expect(formatP95(15933.1)).toBe("15.9 s");
     expect(formatP95(60_000)).toBe("1 min");
     expect(formatP95(105_000)).toBe("1 min 45 s");
     const check = metricCheck({
@@ -105,7 +106,8 @@ describe("check value formatter", () => {
       expected: "p95Ms <= 2500",
       passed: false,
     });
-    expect(formatP95(2501)).not.toBe(formatP95(2500));
+    expect(formatP95(2501)).toBe("2.5 s");
+    expect(formatP95(2501, 2500)).not.toBe(formatP95(2500));
     expect(formatCheckValue(check)).not.toBe(formatCheckLimit(check).replace("at most ", ""));
     expect(formatCheckSummary(check)).not.toBe("p95 2.5 s, limit 2.5 s");
     expect(formatCheckSummary(check)).toContain("limit 2.5 s");

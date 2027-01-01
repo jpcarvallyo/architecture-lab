@@ -72,12 +72,13 @@ describe("interview presentation", () => {
     if (!test) throw new Error("dp-peak");
     const outcome = evaluateScenarioTest(scenario, twoWorkers as Architecture, test, 42);
     const hidden = describeOutcome(outcome, scenario, true);
-    const restored = describeOutcome(outcome, scenario, false);
+    const restored = describeOutcome(outcome, scenario, false, twoWorkers as Architecture);
     expect(outcome.passed).toBe(false);
-    expect(`${hidden.heading} ${hidden.body}`).not.toMatch(/over capacity|Engine origin|fails at/i);
+    expect(`${hidden.heading} ${hidden.body}`).not.toMatch(/over capacity|Engine origin|can't keep up|fails at/i);
     expect(hidden.body).not.toMatch(/p95Ms|constraint missing|one of:|Engine origin/i);
     expect(hidden.body.length).toBeGreaterThan(0);
-    expect(`${restored.heading} ${restored.body}`).toMatch(/over capacity|Engine origin/i);
+    expect(`${restored.heading} ${restored.body}`).toMatch(/over capacity|can't keep up/i);
+    expect(`${restored.heading} ${restored.body}`).not.toMatch(/Engine origin/i);
   });
 });
 

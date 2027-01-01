@@ -233,7 +233,7 @@ function CanvasInner() {
           <InspectorPanel node={selected} edge={selected ? null : selectedEdge} sample={sample} diagnosisHidden={diagnosisHidden} onClose={closeInspector} />
         </div>
       )}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2">
+      <div className={`pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-2 ${desktop && (selected || selectedEdge) ? "max-w-[calc(100%-296px-1.5rem)]" : "max-w-[calc(100%-1.5rem)]"}`}>
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-md border border-border bg-panel p-1">
           <AddComponentDialog />
           <Button
@@ -266,9 +266,11 @@ function CanvasInner() {
             Clean up
           </Button>
         </div>
-        <span className={`pointer-events-auto truncate text-xs ${notice ? "text-load" : "text-muted-foreground"}`} data-testid="connect-notice">
-          {notice ?? "Drag a handle onto another component to connect."}
-        </span>
+        {(notice || (nodeCount >= 2 && edgeCount === 0 && !selected && !selectedEdge)) && (
+          <span className={`pointer-events-auto max-w-full text-xs ${notice ? "whitespace-normal text-load" : "truncate text-muted-foreground"}`} data-testid="connect-notice">
+            {notice ?? "Drag a handle onto another component to connect."}
+          </span>
+        )}
       </div>
     </div>
   );

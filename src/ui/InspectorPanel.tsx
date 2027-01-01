@@ -7,6 +7,60 @@ import type { NodeSample } from "../simulation/types";
 import { useLabStore } from "../store/lab-store";
 import { interviewSafeMetric } from "./phase3-presentation";
 
+const FIELD_LABELS: Record<keyof ComponentConfig, string> = {
+  replicas: "Replicas",
+  capacityPerReplica: "Capacity per replica (per second)",
+  maxConcurrency: "Max concurrency",
+  processingMs: "Processing time (ms)",
+  memoryMb: "Memory (MB)",
+  cacheHitRate: "Cache hit rate",
+  cacheTtlSec: "Cache TTL (s)",
+  queueDepthLimit: "Queue depth limit",
+  retryPolicy: "Retry policy",
+  maxRetries: "Max retries",
+  availabilityZone: "Availability zone",
+  tokenThroughput: "Token throughput (per second)",
+  contextCapacity: "Context capacity (tokens)",
+  costPerOperation: "Cost per operation",
+  failureProbability: "Failure probability",
+  maxRenderHz: "Max render rate (Hz)",
+  readCapacity: "Read capacity (per second)",
+  writeCapacity: "Write capacity (per second)",
+  connectionPool: "Connection pool",
+  replicationLagMs: "Replication lag (ms)",
+  shards: "Shards",
+  hotKeyShare: "Hot key share",
+  requestCoalescing: "Request coalescing",
+  stampedeProtection: "Stampede protection",
+  visibilityTimeoutSec: "Visibility timeout (s)",
+  scheduling: "Scheduling",
+  perTenantLimit: "Per-tenant limit (per second)",
+  admissionControl: "Admission control",
+  requestsPerMinute: "Requests per minute",
+  tokensPerMinute: "Tokens per minute",
+  exposedTools: "Exposed tools",
+  toolSchemaTokens: "Tool schema tokens",
+  retrievalRelevance: "Retrieval relevance",
+  semanticDiscovery: "Semantic discovery",
+  permissionFilter: "Permission filter",
+  bindsApprovalToArgs: "Bind approval to arguments",
+  approvalTtlSec: "Approval TTL (s)",
+  idempotencyEnabled: "Idempotency enabled",
+  checkpointEnabled: "Checkpoint enabled",
+  fairScheduling: "Fair scheduling",
+  tokenBudget: "Token budget",
+  falsePositiveRate: "False positive rate",
+  falseNegativeRate: "False negative rate",
+  subscriptionMode: "Subscription mode",
+  virtualized: "Virtualized",
+  batchEvents: "Batch events",
+  offloadToWorker: "Offload to worker",
+  mountedComponents: "Mounted components",
+  subscribersPerEvent: "Subscribers per event",
+  failoverSec: "Failover time (s)",
+  circuitOpen: "Circuit open",
+};
+
 export function InspectorPanel({
   node,
   edge,
@@ -80,9 +134,9 @@ export function InspectorPanel({
               {node.config.replicas} × {node.config.capacityPerReplica}/s = {configured}/s configured
             </p>
           )}
-          {catalogEntry(node.type).fields.map((field) => (
+          {catalogEntry(node.type).fields.filter((field) => field !== "replicas" || configured === null).map((field) => (
             <label key={field} className="block text-xs">
-              {field}
+              {FIELD_LABELS[field]}
               <Input
                 data-testid={`prop-${node.id}-${field}`}
                 className="mt-1"

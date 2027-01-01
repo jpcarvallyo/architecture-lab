@@ -48,7 +48,7 @@ export function EvidenceDock({
 }) {
   const store = useLabStore();
   const publicTests = scenario?.publicTests ?? [];
-  const described = active && scenario ? describeOutcome(active, scenario, diagnosisHidden) : null;
+  const described = active && scenario ? describeOutcome(active, scenario, diagnosisHidden, store.architecture) : null;
   const selectedName = visibleSelectedTestName(selectedTestId, scenario, Boolean(store.report)) ?? "Selected test";
   const test = scenario?.publicTests.find((item) => item.id === active?.testId)
     ?? (store.report ? scenario?.hiddenTests.find((item) => item.id === active?.testId) : undefined);
@@ -197,7 +197,7 @@ export function EvidenceDock({
                         )}
                       </td>
                       <td className={`py-1 pr-2 font-mono break-words ${check.passed ? "" : "text-fail"}`}>{formatCheckValue(check)}</td>
-                      <td className="py-1 pr-2 font-mono break-words">{formatCheckLimit(check)}</td>
+                      <td className="whitespace-nowrap py-1 pr-2 font-mono">{formatCheckLimit(check)}</td>
                       <td className="py-1 font-mono break-words">{prior ? formatCheckValue(prior) : "none"}</td>
                     </tr>
                   );

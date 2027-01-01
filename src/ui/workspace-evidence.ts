@@ -132,7 +132,46 @@ export function publicSimulationDiagnostic(
   return visibleDiagnosticDetail(diagnostics, hideDiagnosis);
 }
 
-export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDiagnosis = false): OutcomeDescription {
+function arrivalRate(outcome: TestOutcome, scenario: Scenario): number {
+  return scenario.publicTests.find((test) => test.id === outcome.testId)?.workload.arrivalRps
+    ?? scenario.hiddenTests.find((test) => test.id === outcome.testId)?.workload.arrivalRps
+    ?? scenario.baseWorkload.arrivalRps;
+}
+
+function configuredCapacity(architecture: Architecture | undefined, label: string): number | null {
+  const node = architecture?.nodes.find((item) => item.label === label);
+  if (!node) return null;
+  const replicas = node.config.replicas;
+  const perReplica = node.config.capacityPerReplica;
+  if (!Number.isFinite(replicas) || !Number.isFinite(perReplica)) return null;
+  return replicas * perReplica;
+}
+
+function failureCause(outcome: TestOutcome, scenario: Scenario, architecture: Architecture | undefined): string {
+  const failed = outcome.checks.find((check) => !check.passed);
+  const limit = failed ? formatCheckSummary(failed) : "A public check failed.";
+  const originLabel = failed?.originLabel ?? null;
+  const sample = originLabel ? outcome.simulation?.nodes.find((node) => node.label === originLabel) : undefined;
+  const waiting = Boolean(sample && sample.queueDepth > 0);
+  const capacity = originLabel ? configuredCapacity(architecture, originLabel) : null;
+  const arrival = arrivalRate(outcome, scenario);
+  const sentences: string[] = [];
+  if (originLabel && capacity !== null && arrival > capacity) {
+    sentences.push(`${originLabel} can't keep up. It handles ${capacity}/s and ${arrival}/s arrive.`);
+  } else if (originLabel) {
+    sentences.push(`${originLabel} is where this failure starts.`);
+  }
+  if (waiting && originLabel) sentences.push(`Work is waiting at ${originLabel}.`);
+  const observed = outcome.simulation?.nodes.filter((node) => node.health === "saturated" || node.health === "unavailable") ?? [];
+  for (const node of observed) {
+    if (node.label === originLabel) continue;
+    sentences.push(`${node.label} is ${node.health === "saturated" ? "over capacity" : "down"}.`);
+  }
+  sentences.push(limit.endsWith(".") ? limit : `${limit}.`);
+  return sentences.join(" ");
+}
+
+export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDiagnosis = false, architecture?: Architecture): OutcomeDescription {
   const heading = outcome.passed ? `${outcome.name} holds` : `${outcome.name} fails`;
   if (!outcome.simulation) {
     return { heading, body: visibleDiagnosticDetail(outcome.diagnostics, hideDiagnosis) };
@@ -148,7 +187,7 @@ export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDi
     };
   }
   if (outcome.passed) {
-    const arrival = scenario.publicTests.find((test) => test.id === outcome.testId)?.workload.arrivalRps ?? scenario.baseWorkload.arrivalRps;
+    const arrival = arrivalRate(outcome, scenario);
     return {
       heading,
       body: `Observed throughput ${outcome.simulation.throughput}/s, p95 ${formatP95(outcome.simulation.p95Ms)}, against an arrival rate of ${arrival}/s.`,
@@ -164,18 +203,7 @@ export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDi
     };
   }
 
-  const observed = outcome.simulation.nodes.filter((node) => node.health === "saturated" || node.health === "unavailable");
-  const failed = outcome.checks.find((check) => !check.passed);
-  const limit = failed ? formatCheckSummary(failed) : "A public check failed.";
-  const origin = failed?.originLabel ? ` Engine origin: ${failed.originLabel}.` : "";
-  if (observed.length > 0) {
-    const named = observed.map((node) => `${node.label} is ${node.health === "saturated" ? "over capacity" : "down"}`).join(". ");
-    return {
-      heading,
-      body: `${named}. ${limit}.${origin}`,
-    };
-  }
-  return { heading, body: `${limit}.${origin}` };
+  return { heading, body: failureCause(outcome, scenario, architecture) };
 }
 
 function coveringTests(requirementId: string, publicTests: ScenarioTest[]): ScenarioTest[] {
