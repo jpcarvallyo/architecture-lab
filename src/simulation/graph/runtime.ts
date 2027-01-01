@@ -38,11 +38,14 @@ interface Cohort {
 interface Origin {
   causationId: string;
   amount: number;
+  completedAmount: number;
+  failedAmount: number;
   accepted: boolean;
   completed: boolean;
   failed: boolean;
   child: boolean;
   parentCausationId: string | null;
+  sliceId: string | null;
   expectedChildren: number;
   finishedChildren: number;
   failedChildren: number;
@@ -104,8 +107,20 @@ function emptyConservation(): ConservationReport {
   };
 }
 
+function outstandingAmount(origin: Origin): number {
+  return Math.max(0, origin.amount - origin.completedAmount - origin.failedAmount);
+}
+
 function ledgerOutstanding(origins: Origin[], child: boolean): number {
-  return origins.filter((origin) => origin.child === child && !origin.completed && !origin.failed).reduce((sum, origin) => sum + origin.amount, 0);
+  return origins.filter((origin) => origin.child === child).reduce((sum, origin) => sum + outstandingAmount(origin), 0);
+}
+
+function stableNodeKey(graph: CompiledGraph, node: CompiledNode): string {
+  const successors = node.successorIds
+    .map((id) => graph.nodes.find((item) => item.id === id)?.type ?? "")
+    .sort((a, b) => a.localeCompare(b))
+    .join(",");
+  return `${node.type}|${successors}|${node.config.failureProbability}|${node.config.capacityPerReplica}|${node.config.replicas}|${node.config.retryPolicy}|${node.config.maxRetries}`;
 }
 
 function cloneCohort(cohort: Cohort, amount: number): Cohort {
@@ -148,46 +163,66 @@ export function runCompiledGraph(
   let causationSeq = 0;
   const conservation = emptyConservation();
 
-  const failAmount = (cohort: Cohort, reason: string) => {
-    const origin = origins.find((item) => item.causationId === cohort.causationId);
-    if (origin && !origin.completed && !origin.failed) {
-      origin.failed = true;
-      if (origin.child) notifyParent(origin);
-    }
-    void reason;
-  };
-
-  // cohorts do not store nodeId; failure accounting uses the inbox node at the call site
-  const markFailure = (cohort: Cohort) => {
-    failAmount(cohort, "terminal");
+  const syncTerminal = (origin: Origin) => {
+    origin.completed = origin.completedAmount > CONSERVATION_EPSILON && outstandingAmount(origin) <= CONSERVATION_EPSILON && origin.failedAmount <= CONSERVATION_EPSILON;
+    origin.failed = origin.failedAmount > CONSERVATION_EPSILON && outstandingAmount(origin) <= CONSERVATION_EPSILON && origin.completedAmount <= CONSERVATION_EPSILON;
   };
 
   const notifyParent = (origin: Origin) => {
     const parent = origin.parentCausationId ? origins.find((item) => item.causationId === origin.parentCausationId) : undefined;
-    if (!parent || parent.completed || parent.failed) return;
-    parent.finishedChildren += 1;
-    if (origin.failed) parent.failedChildren += 1;
-    parent.maxChildLatency = Math.max(parent.maxChildLatency, origin.latencyMs);
-    if (parent.failedChildren > 0) {
-      parent.failed = true;
-      notifyParent(parent);
-      return;
+    if (!parent) return;
+    const children = origins.filter((item) => item.parentCausationId === parent.causationId);
+    const slices = new Map<string, Origin[]>();
+    for (const child of children) {
+      const key = child.sliceId ?? child.causationId;
+      const list = slices.get(key) ?? [];
+      list.push(child);
+      slices.set(key, list);
     }
-    if (parent.finishedChildren >= parent.expectedChildren && parent.expectedChildren > 0) {
-      parent.completed = true;
-      parent.latencyMs = parent.maxChildLatency;
-      cohortLatencies.push({ causationId: parent.causationId, latencyMs: parent.latencyMs, amount: parent.amount });
-      notifyParent(parent);
+    let completedAmount = 0;
+    let failedAmount = 0;
+    let latency = 0;
+    for (const siblings of slices.values()) {
+      const sliceAmount = siblings[0]?.amount ?? 0;
+      const settled = siblings.every((child) => outstandingAmount(child) <= CONSERVATION_EPSILON);
+      if (!settled || siblings.length === 0) continue;
+      const sliceCompleted = Math.min(...siblings.map((child) => child.completedAmount));
+      const sliceFailed = siblings.some((child) => child.failedAmount > CONSERVATION_EPSILON) ? Math.max(0, sliceAmount - sliceCompleted) : 0;
+      completedAmount += sliceCompleted;
+      failedAmount += sliceFailed;
+      latency = Math.max(latency, ...siblings.map((child) => child.latencyMs));
     }
+    const gained = Math.max(0, completedAmount - parent.completedAmount);
+    parent.completedAmount = Math.min(parent.amount, completedAmount);
+    parent.failedAmount = Math.min(parent.amount - parent.completedAmount, failedAmount);
+    parent.latencyMs = latency;
+    syncTerminal(parent);
+    if (gained > CONSERVATION_EPSILON) {
+      cohortLatencies.push({ causationId: parent.causationId, latencyMs: parent.latencyMs, amount: gained });
+    }
+    if (parent.child) notifyParent(parent);
+  };
+
+  const markFailure = (cohort: Cohort) => {
+    const origin = origins.find((item) => item.causationId === cohort.causationId);
+    if (!origin || origin.expectedChildren > 0) return;
+    const add = Math.min(cohort.amount, outstandingAmount(origin));
+    if (add <= CONSERVATION_EPSILON) return;
+    origin.failedAmount += add;
+    origin.latencyMs = cohort.serviceMs + cohort.queueWaitMs;
+    syncTerminal(origin);
+    if (origin.child) notifyParent(origin);
   };
 
   const markSuccess = (cohort: Cohort) => {
     const origin = origins.find((item) => item.causationId === cohort.causationId);
-    if (!origin || origin.completed || origin.failed) return;
-    if (origin.expectedChildren > 0) return;
+    if (!origin || origin.expectedChildren > 0) return;
+    const add = Math.min(cohort.amount, outstandingAmount(origin));
+    if (add <= CONSERVATION_EPSILON) return;
+    origin.completedAmount += add;
     origin.latencyMs = cohort.serviceMs + cohort.queueWaitMs;
-    origin.completed = true;
-    cohortLatencies.push({ causationId: origin.causationId, latencyMs: origin.latencyMs, amount: origin.amount });
+    syncTerminal(origin);
+    cohortLatencies.push({ causationId: origin.causationId, latencyMs: origin.latencyMs, amount: add });
     if (origin.child) notifyParent(origin);
   };
 
@@ -228,10 +263,10 @@ export function runCompiledGraph(
     const childOpening = ledgerOutstanding(origins, true);
     let tickIngress = 0;
     let childIngress = 0;
-    const successBefore = origins.filter((origin) => !origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0);
-    const failBefore = origins.filter((origin) => !origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0);
-    const childSuccessBefore = origins.filter((origin) => origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0);
-    const childFailBefore = origins.filter((origin) => origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0);
+    const successBefore = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.completedAmount, 0);
+    const failBefore = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.failedAmount, 0);
+    const childSuccessBefore = origins.filter((origin) => origin.child).reduce((sum, origin) => sum + origin.completedAmount, 0);
+    const childFailBefore = origins.filter((origin) => origin.child).reduce((sum, origin) => sum + origin.failedAmount, 0);
 
     if (fault.kind === "primary-failure" && now + 1e-9 >= fault.atSec) {
       for (const node of graph.nodes) {
@@ -239,7 +274,19 @@ export function runCompiledGraph(
         const standbyEdge = graph.edges.find((edge) => edge.source === node.id && nodes.get(edge.target)?.type === "db-standby");
         const standby = standbyEdge ? nodes.get(standbyEdge.target) : undefined;
         const failover = standby ? Math.max(1, standby.config.failoverSec || 8) : Number.POSITIVE_INFINITY;
-        downUntil.set(node.id, fault.atSec + failover);
+        downUntil.set(node.id, duration + 1);
+        if (standby) downUntil.set(standby.id, fault.atSec + failover);
+        if (standby && now + 1e-9 >= fault.atSec + failover) {
+          const inbox = inboxes.get(node.id) ?? [];
+          if (inbox.length > 0) {
+            const moving = inbox.splice(0, inbox.length);
+            for (const cohort of moving) {
+              cohort.availableTick = tick;
+              cohort.availableMicrostep = 0;
+              enqueue(standby.id, cohort);
+            }
+          }
+        }
       }
     }
     if (fault.kind === "worker-failure" && now + 1e-9 >= fault.atSec && now < fault.atSec + 6) {
@@ -279,11 +326,14 @@ export function runCompiledGraph(
         origins.push({
           causationId,
           amount: part.amount,
+          completedAmount: 0,
+          failedAmount: 0,
           accepted: false,
           completed: false,
           failed: false,
           child: false,
           parentCausationId: null,
+          sliceId: null,
           expectedChildren: 0,
           finishedChildren: 0,
           failedChildren: 0,
@@ -327,6 +377,7 @@ export function runCompiledGraph(
       for (const queue of graph.nodes.filter((node) => node.mode === "compete")) {
         const demand = (snapshots.get(queue.id) ?? []).reduce((sum, cohort) => sum + cohort.amount, 0);
         for (const consumerId of queue.successorIds) {
+          if (nodes.get(consumerId)?.type === "dead-letter-queue") continue;
           const list = sharedDemand.get(consumerId) ?? [];
           list.push({ queueId: queue.id, demand });
           sharedDemand.set(consumerId, list);
@@ -363,7 +414,10 @@ export function runCompiledGraph(
           }
           const served: Cohort[] = [];
           let grantedTotal = 0;
-          for (const consumerId of node.successorIds) grantedTotal += queueGrant.get(`${node.id}->${consumerId}`) ?? 0;
+          for (const consumerId of node.successorIds) {
+            if (nodes.get(consumerId)?.type === "dead-letter-queue") continue;
+            grantedTotal += queueGrant.get(`${node.id}->${consumerId}`) ?? 0;
+          }
           const take = Math.min(offered, grantedTotal);
           if (offered > 0 && take > 0) {
             let left = take;
@@ -429,9 +483,19 @@ export function runCompiledGraph(
             const wait = (admissibleAmount / Math.max(0.001, nodeCapacityPerSec(node, now, fault, downUntil.get(node.id) ?? 0))) * 1000;
             moved.queueWaitMs += wait;
             moved.serviceMs += node.config.processingMs;
-            const failRoll = hashRoll(seed, `${moved.causationId}:${moved.attempt}:${node.id}`);
+            const failRoll = hashRoll(
+              seed,
+              `${moved.ingressTick}:${tick}:${moved.attempt}:${moved.trafficClass}:${moved.hops}:${stableNodeKey(graph, node)}`,
+            );
             if (node.config.failureProbability > 0 && failRoll < node.config.failureProbability) {
-              scheduleRetry(node, moved, tick, markFailure, enqueue, notes);
+              scheduleRetry(node, moved, tick, markFailure, enqueue, notes, (failed) => {
+                const dlqId = node.successorIds.find((id) => nodes.get(id)?.type === "dead-letter-queue");
+                if (!dlqId) {
+                  markFailure(failed);
+                  return;
+                }
+                deliver(node, dlqId, failed, tick, microstep);
+              });
               departedByNode.set(node.id, (departedByNode.get(node.id) ?? 0) + moved.amount);
             } else {
               served.push(moved);
@@ -490,7 +554,7 @@ export function runCompiledGraph(
           return;
         }
         if (node.mode === "compete") {
-          const consumerIds = node.successorIds;
+          const consumerIds = node.successorIds.filter((id) => nodes.get(id)?.type !== "dead-letter-queue");
           const weights = consumerIds.map((id) => queueGrant.get(`${node.id}->${id}`) ?? 0);
           const weightSum = weights.reduce((sum, value) => sum + value, 0);
           if (weightSum <= CONSERVATION_EPSILON) return;
@@ -541,15 +605,24 @@ export function runCompiledGraph(
         if (node.mode === "primary") {
           const replicas = node.successorIds.filter((id) => nodes.get(id)?.type === "read-replica");
           const standbyId = node.successorIds.find((id) => nodes.get(id)?.type === "db-standby");
-          const primaryDown = now < (downUntil.get(node.id) ?? 0) || (remaining.get(node.id) ?? 0) <= 0 && fault.kind === "primary-failure" && now >= fault.atSec;
+          const primaryDown = fault.kind === "primary-failure" && now + 1e-9 >= fault.atSec;
+          const failoverAt = fault.atSec + (standbyId ? (nodes.get(standbyId)?.config.failoverSec || 8) : 0);
           if (cohort.trafficClass === "write") {
-            if (primaryDown && standbyId && now >= fault.atSec + (nodes.get(standbyId)?.config.failoverSec ?? 8)) {
+            if (primaryDown && standbyId && now + 1e-9 >= failoverAt) {
               deliver(node, standbyId, cohort, tick, microstep);
             } else if (primaryDown) {
               markFailure(cohort);
             } else {
               markSuccess(cohort);
             }
+            return;
+          }
+          if (primaryDown && standbyId && now + 1e-9 >= failoverAt) {
+            deliver(node, standbyId, cohort, tick, microstep);
+            return;
+          }
+          if (primaryDown) {
+            markFailure(cohort);
             return;
           }
           reads += cohort.amount;
@@ -574,21 +647,26 @@ export function runCompiledGraph(
           return;
         }
         if (node.mode === "broadcast" || node.mode === "staged") {
+          const childTargets = node.successorIds.filter((id) => nodes.get(id)?.type !== "dead-letter-queue");
           if (origin) {
             origin.accepted = true;
-            origin.expectedChildren = node.successorIds.length;
+            origin.expectedChildren = childTargets.length;
           }
-          node.successorIds.forEach((successorId, index) => {
+          const sliceId = `${cohort.causationId}:slice:${causationSeq}`;
+          childTargets.forEach((successorId, index) => {
             causationSeq += 1;
-            const childId = `${cohort.causationId}:child:${node.id}:${index}`;
+            const childId = `${cohort.causationId}:child:${stableNodeKey(graph, node)}:${index}:${causationSeq}`;
             origins.push({
               causationId: childId,
               amount: cohort.amount,
+              completedAmount: 0,
+              failedAmount: 0,
               accepted: false,
               completed: false,
               failed: false,
               child: true,
               parentCausationId: cohort.causationId,
+              sliceId,
               expectedChildren: 0,
               finishedChildren: 0,
               failedChildren: 0,
@@ -614,25 +692,33 @@ export function runCompiledGraph(
           return;
         }
         if (node.mode === "split") {
-          const healthy = node.successorIds.filter((id) => (remaining.get(id) ?? 0) > CONSERVATION_EPSILON || node.type === "load-balancer");
-          const targets = node.type === "model-router" ? healthy : node.successorIds;
+          const routeIds = node.successorIds.filter((id) => nodes.get(id)?.type !== "dead-letter-queue");
+          const healthy = routeIds.filter((id) => (remaining.get(id) ?? 0) > CONSERVATION_EPSILON || node.type === "load-balancer");
+          const targets = node.type === "model-router" ? healthy : routeIds;
           if (targets.length === 0) return;
           const share = cohort.amount / targets.length;
           for (const targetId of targets) deliver(node, targetId, cloneCohort(cohort, share), tick, microstep);
           return;
         }
-        if (node.mode === "dependency" || node.mode === "sink" || node.successorIds.length === 0) {
+        if (node.type === "dead-letter-queue") {
+          markFailure(cohort);
+          const stat = nodeStats.get(node.id);
+          if (stat) stat.processed += cohort.amount;
+          return;
+        }
+        if (node.mode === "dependency" || node.mode === "sink" || node.successorIds.filter((id) => nodes.get(id)?.type !== "dead-letter-queue").length === 0) {
           markSuccess(cohort);
           return;
         }
         if (node.mode === "ingress" || node.mode === "forward") {
+          const routeIds = node.successorIds.filter((id) => nodes.get(id)?.type !== "dead-letter-queue");
           const targets =
             node.type === "browser-client"
-              ? node.successorIds.filter((id) => {
+              ? routeIds.filter((id) => {
                   const react = graph.nodes.find((item) => item.type === "react-app");
                   return react ? id === react.id || canReachNode(graph, id, react.id) : true;
                 })
-              : node.successorIds;
+              : routeIds;
           if (targets.length === 0) {
             markFailure(cohort);
             notes.push("ORPHAN_PARCEL");
@@ -656,7 +742,10 @@ export function runCompiledGraph(
     if (parcelsTick > MAX_PARCELS_PER_TICK || parcelsRun > MAX_PARCELS_PER_RUN) {
       notes.push("parcel-cap-exceeded");
       for (const origin of origins) {
-        if (!origin.completed && !origin.failed) origin.failed = true;
+        const left = outstandingAmount(origin);
+        if (left <= CONSERVATION_EPSILON) continue;
+        origin.failedAmount += left;
+        syncTerminal(origin);
       }
     }
 
@@ -678,14 +767,16 @@ export function runCompiledGraph(
           } else {
             markFailure(cohort);
             dataLoss += cohort.amount;
+            const queueDlq = queue?.successorIds.find((id) => nodes.get(id)?.type === "dead-letter-queue");
+            if (queueDlq) deliver(queue!, queueDlq, cohort, tick, 0);
           }
         }
       }
     }
 
     const closing = ledgerOutstanding(origins, false);
-    const successes = origins.filter((origin) => !origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0) - successBefore;
-    const failures = origins.filter((origin) => !origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0) - failBefore;
+    const successes = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.completedAmount, 0) - successBefore;
+    const failures = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.failedAmount, 0) - failBefore;
     const error = Math.abs(opening + tickIngress - closing - successes - failures);
     conservation.maxAbsError = Math.max(conservation.maxAbsError, error);
     conservation.openingOutstanding = opening;
@@ -695,8 +786,8 @@ export function runCompiledGraph(
     conservation.failures += failures;
 
     const childClosing = ledgerOutstanding(origins, true);
-    const childSuccesses = origins.filter((origin) => origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0) - childSuccessBefore;
-    const childFailures = origins.filter((origin) => origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0) - childFailBefore;
+    const childSuccesses = origins.filter((origin) => origin.child).reduce((sum, origin) => sum + origin.completedAmount, 0) - childSuccessBefore;
+    const childFailures = origins.filter((origin) => origin.child).reduce((sum, origin) => sum + origin.failedAmount, 0) - childFailBefore;
     const childError = Math.abs(childOpening + childIngress - childClosing - childSuccesses - childFailures);
     conservation.childMaxAbsError = Math.max(conservation.childMaxAbsError, childError);
     conservation.childIngress += childIngress;
@@ -704,8 +795,8 @@ export function runCompiledGraph(
     conservation.childSuccesses += childSuccesses;
     conservation.childFailures += childFailures;
 
-    const completedNow = origins.filter((origin) => !origin.child && origin.completed).reduce((sum, origin) => sum + origin.amount, 0);
-    const failedNow = origins.filter((origin) => !origin.child && origin.failed).reduce((sum, origin) => sum + origin.amount, 0);
+    const completedNow = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.completedAmount, 0);
+    const failedNow = origins.filter((origin) => !origin.child).reduce((sum, origin) => sum + origin.failedAmount, 0);
     const pendingNow = ledgerOutstanding(origins, false);
     const samples = cohortLatencies.map((sample) => sample.latencyMs).sort((a, b) => a - b);
     timeline.push({
@@ -761,14 +852,16 @@ function scheduleRetry(
   markFailure: (cohort: Cohort) => void,
   enqueue: (nodeId: string, cohort: Cohort) => void,
   notes: string[],
+  onExhausted: (cohort: Cohort) => void,
 ) {
   const policy = node.config.retryPolicy;
   const maxRetries = policy === "none" ? 0 : node.config.maxRetries;
   if (cohort.attempt >= maxRetries) {
-    markFailure(cohort);
+    onExhausted(cohort);
     notes.push("retry-exhausted");
     return;
   }
+  void markFailure;
   const next = cloneCohort(cohort, cohort.amount);
   next.attempt += 1;
   const delay = policy === "exponential" ? Math.min(8, 2 ** next.attempt) : 1;

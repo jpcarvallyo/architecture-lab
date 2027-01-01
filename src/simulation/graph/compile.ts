@@ -202,9 +202,6 @@ function assignMode(
     diagnostics.push(diagnostic("AMBIGUOUS_ROUTE", "A React app may only connect to render dependencies.", node.id));
     return "reject";
   }
-  if (node.type === "api-gateway" && successorIds.length > 1 && successors.every((successor) => QUEUE_TYPES.has(successor.type) || successor.type === "worker" || successor.type === "app-server")) {
-    return "split";
-  }
   if (CACHE_ASIDE_HOSTS.has(node.type) && successorIds.length > 1) {
     const caches = successors.filter((successor) => CACHE_TYPES.has(successor.type));
     const stores = successors.filter((successor) => DATASTORE_TYPES.has(successor.type));
@@ -235,9 +232,6 @@ function assignMode(
       return "reject";
     }
     return "staged";
-  }
-  if (node.type === "api-gateway" && successors.every((successor) => QUEUE_TYPES.has(successor.type) || successor.type === "worker" || successor.type === "app-server")) {
-    return "split";
   }
   if (successorIds.length === 1) {
     if (CACHE_TYPES.has(node.type)) return "cache";
@@ -285,7 +279,12 @@ export function compileArchitecture(architecture: Architecture): CompileResult {
     const successorIds = outgoing(edges, node.id)
       .map((edge) => edge.target)
       .sort((a, b) => a.localeCompare(b));
-    const mode = assignMode(node, successorIds, nodesById, edges, diagnostics);
+    const deadLetters = successorIds.filter((id) => nodesById.get(id)?.type === "dead-letter-queue");
+    const routeIds = successorIds.filter((id) => nodesById.get(id)?.type !== "dead-letter-queue");
+    if (deadLetters.length > 1) {
+      diagnostics.push(diagnostic("AMBIGUOUS_ROUTE", `${node.type} connects to more than one dead-letter queue.`, node.id));
+    }
+    const mode = assignMode(node, routeIds, nodesById, edges, diagnostics);
     return {
       id: node.id,
       type: node.type,

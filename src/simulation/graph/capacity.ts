@@ -12,7 +12,11 @@ export function nodeCapacityPerSec(
   if (fault.kind === "az-outage" && now >= fault.atSec && node.config.availabilityZone === (fault.zone ?? "az-a")) {
     if (node.config.replicas <= 1) return 0;
   }
-  if (node.type === "db-standby" && fault.kind !== "primary-failure") return 0;
+  if (node.type === "db-standby" && (fault.kind !== "primary-failure" || now < downUntil)) return 0;
+  if (node.type === "db-standby") {
+    const write = node.config.writeCapacity > 0 ? node.config.writeCapacity : node.config.capacityPerReplica;
+    return Math.max(1, write * Math.max(1, node.config.replicas));
+  }
   const replicas = Math.max(0, node.config.replicas);
   if (node.type === "postgres" || node.type === "sharded-db" || node.type === "vector-db" || node.type === "memory-store") {
     const poolLimited =

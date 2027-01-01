@@ -379,6 +379,7 @@ describe("graph engine runtime", () => {
       [
         { key: "client", type: "client" },
         { key: "gateway", type: "api-gateway", config: { capacityPerReplica: 2000, maxConcurrency: 2000 } },
+        { key: "load-balancer", type: "load-balancer" },
         { key: "queue", type: "message-queue" },
         { key: "worker-a", type: "worker", config: { replicas: 1, capacityPerReplica: 5, maxConcurrency: 5 } },
         { key: "worker-b", type: "worker", config: { replicas: 4, capacityPerReplica: 500, maxConcurrency: 500 } },
@@ -386,9 +387,10 @@ describe("graph engine runtime", () => {
       ],
       [
         ["client", "gateway"],
-        ["gateway", "queue", "async"],
+        ["gateway", "load-balancer"],
+        ["load-balancer", "queue", "async"],
         ["queue", "worker-a", "async"],
-        ["gateway", "worker-b"],
+        ["load-balancer", "worker-b"],
         ["worker-a", "db"],
         ["worker-b", "db"],
       ],
@@ -520,5 +522,169 @@ describe("graph engine identity", () => {
     expect(graded.simulation.throughput).toBe(legacy.throughput);
     expect(graded.simulation.p95Ms).toBe(legacy.p95Ms);
     expect(graded.simulation.errorRate).toBe(legacy.errorRate);
+  });
+});
+
+describe("graph engine review regressions", () => {
+  it("does not complete a 200/s pipeline that the database can finish at only 20/s", () => {
+    const architecture = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "api", type: "app-server", config: { capacityPerReplica: 5000, maxConcurrency: 5000, replicas: 1, failureProbability: 0 } },
+        { key: "db", type: "postgres", config: { readCapacity: 0, writeCapacity: 20, connectionPool: 200 } },
+      ],
+      [
+        ["client", "api"],
+        ["api", "db"],
+      ],
+    );
+    const outcome = run(architecture, "distributed", { arrivalRps: 200, readRatio: 0, writeRatio: 1, durationSec: 5 });
+    expect(outcome.result).not.toBeNull();
+    expect(outcome.result?.throughput ?? 999).toBeLessThan(40);
+    expect(outcome.completedOriginal).toBeLessThan(150);
+    expect(outcome.pendingOriginal).toBeGreaterThan(700);
+    expect(outcome.conservation.maxAbsError).toBeLessThanOrEqual(1e-6);
+    expect(outcome.completedOriginal + outcome.failedOriginal + outcome.pendingOriginal).toBeCloseTo(outcome.conservation.ingress, 6);
+  });
+
+  it("routes writes to a connected standby after failover", () => {
+    const outcome = runGraphSimulation({
+      architecture: documentProcessingFixture(),
+      workload: workload({ arrivalRps: 40, durationSec: 20, readRatio: 0.3, writeRatio: 0.7 }),
+      fault: { kind: "primary-failure", atSec: 4 },
+      seed: 7,
+      track: "distributed",
+    });
+    const standby = outcome.result?.nodes.find((node) => node.type === "db-standby");
+    expect(outcome.result).not.toBeNull();
+    expect(standby?.throughput ?? 0).toBeGreaterThan(0);
+    expect(outcome.result?.recoverySec ?? 0).toBeGreaterThan(0);
+  });
+
+  it("delivers exhausted retries to a connected dead-letter queue", () => {
+    const architecture = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "api", type: "app-server", config: { capacityPerReplica: 2000, maxConcurrency: 2000, failureProbability: 1, retryPolicy: "bounded", maxRetries: 1, processingMs: 5 } },
+        { key: "dlq", type: "dead-letter-queue" },
+        { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+      ],
+      [
+        ["client", "api"],
+        ["api", "db"],
+        ["api", "dlq"],
+      ],
+    );
+    expect(compileArchitecture(architecture).diagnostics).toEqual([]);
+    const outcome = run(architecture, "distributed", { arrivalRps: 10, readRatio: 1, writeRatio: 0, durationSec: 6 });
+    const dlq = outcome.result?.nodes.find((node) => node.type === "dead-letter-queue");
+    expect(outcome.failedOriginal).toBeGreaterThan(0);
+    expect(dlq?.throughput ?? 0).toBeGreaterThan(0);
+    expect(outcome.result?.dataLoss ?? 1).toBe(0);
+  });
+
+  it("keeps seeded failure results stable when ids and insertion order change", () => {
+    const architecture = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "api", type: "app-server", config: { capacityPerReplica: 2000, maxConcurrency: 2000, failureProbability: 0.4, retryPolicy: "none", maxRetries: 0 } },
+        { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+      ],
+      [
+        ["client", "api"],
+        ["api", "db"],
+      ],
+    );
+    const load = { arrivalRps: 30, readRatio: 1, writeRatio: 0, durationSec: 6 };
+    const baseline = run(architecture, "distributed", load);
+    const remapped = run(remapIds(architecture), "distributed", load);
+    expect(remapped.failedOriginal).toBeCloseTo(baseline.failedOriginal, 6);
+    expect(remapped.completedOriginal).toBeCloseTo(baseline.completedOriginal, 6);
+    expect(remapped.result?.errorRate).toBe(baseline.result?.errorRate);
+  });
+
+  it("reports modeled context, cost, and tenant completion instead of placeholders", () => {
+    const overflowing = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "agent", type: "agent-harness", config: { tokenBudget: 1000 } },
+        { key: "registry", type: "tool-registry", config: { exposedTools: 400, toolSchemaTokens: 200 } },
+        { key: "context", type: "context-manager", config: { contextCapacity: 8000 } },
+        { key: "llm", type: "llm-provider", config: { contextCapacity: 8000, requestsPerMinute: 6000 } },
+        { key: "budget", type: "token-budget", config: { tokenBudget: 500 } },
+      ],
+      [
+        ["client", "agent"],
+        ["agent", "registry"],
+        ["registry", "context"],
+        ["context", "llm"],
+        ["agent", "budget"],
+      ],
+    );
+    const overflow = runGraphSimulation({
+      architecture: overflowing,
+      workload: workload({ agentRunsPerSec: 3, tokensPerRun: 2000, durationSec: 10 }),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    expect(overflow.result?.contextOverflows ?? 0).toBeGreaterThan(0);
+    expect(overflow.result?.tokenConsumption ?? 0).toBeGreaterThan(0);
+    expect(overflow.result?.estimatedCostUsd ?? 0).toBeGreaterThan(0);
+
+    const document = run(documentProcessingFixture(), "distributed", { arrivalRps: 40, durationSec: 6 });
+    expect(document.result?.estimatedCostUsd ?? 0).toBeGreaterThan(0);
+
+    const starved = runGraphSimulation({
+      architecture: campaignFixture(),
+      workload: workload({ agentRunsPerSec: 2, durationSec: 6, heavyTenantShare: 0.9, tenants: 8 }),
+      fault: { kind: "tenant-starvation", atSec: 2 },
+      seed: 7,
+      track: "agentic",
+    });
+    expect(starved.result?.lightTenantCompletion ?? 1).toBeLessThan(1);
+  });
+
+  it("rejects a non-cache-aside gateway split and emits no numeric grade", () => {
+    const architecture = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "gateway", type: "api-gateway", config: { capacityPerReplica: 4000, maxConcurrency: 4000 } },
+        { key: "queue", type: "message-queue" },
+        { key: "worker", type: "worker" },
+        { key: "db", type: "postgres" },
+      ],
+      [
+        ["client", "gateway"],
+        ["gateway", "queue", "async"],
+        ["gateway", "worker"],
+        ["queue", "worker"],
+        ["worker", "db"],
+      ],
+    );
+    const compiled = compileArchitecture(architecture);
+    expect(compiled.graph).toBeNull();
+    expect(compiled.diagnostics.some((item) => item.code === "AMBIGUOUS_ROUTE")).toBe(true);
+    const outcome = run(architecture, "distributed", { arrivalRps: 20, durationSec: 5 });
+    expect(outcome.result).toBeNull();
+    expect(outcome.diagnostics.some((item) => item.code === "AMBIGUOUS_ROUTE")).toBe(true);
+  });
+
+  it("exercises public and hidden checks for all three scenario tracks", () => {
+    for (const scenario of SCENARIOS) {
+      const architecture =
+        scenario.track === "agentic" ? campaignFixture() : scenario.track === "frontend" ? agentMonitorFixture() : documentProcessingFixture();
+      for (const test of [...scenario.publicTests, ...scenario.hiddenTests]) {
+        const outcome = runGraphSimulation({
+          architecture,
+          workload: { ...scenario.baseWorkload, ...test.workload },
+          fault: test.fault,
+          seed: 7,
+          track: scenario.track,
+        });
+        expect(outcome.diagnostics, `${scenario.id} ${test.id}`).toEqual([]);
+        expect(outcome.result, `${scenario.id} ${test.id}`).not.toBeNull();
+      }
+    }
   });
 });
