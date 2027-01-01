@@ -37,6 +37,10 @@ import { LessonTutorPanel, type TutorTurn } from "./LessonTutorPanel";
 const EXPLANATION_SAVE_MS = 400;
 const EXPLAIN_MIN = 40;
 
+function resultTone(correct: boolean) {
+  return correct ? "text-ok" : "text-fail";
+}
+
 export function ConceptLesson({
   conceptId,
   onBack,
@@ -510,7 +514,7 @@ function Panel(props: {
               onClick={() => props.onPredict(index)}
             >
               <span className="block">{option.text}</span>
-              {open && <span className="mt-2 block text-sm leading-6 text-muted-foreground">{option.reply}</span>}
+              {open && <span className={`mt-2 block text-sm leading-6 ${resultTone(option.correct)}`}>{option.reply}</span>}
             </button>
           );
         })}
@@ -559,7 +563,7 @@ function Panel(props: {
               </button>
               {open && (
                 <div className="mt-2 space-y-2 px-1 text-sm leading-6">
-                  <p><span className="font-medium">{choice.works ? "Works." : "Doesn't work."}</span> {choice.happens}</p>
+                  <p><span className={`font-medium ${resultTone(choice.works)}`}>{choice.works ? "Works." : "Doesn't work."}</span> {choice.happens}</p>
                   {choice.cost && <p><span className="font-medium">What it costs:</span> {choice.cost}</p>}
                 </div>
               )}
@@ -619,7 +623,7 @@ function Panel(props: {
             onClick={() => props.onApply(index)}
           >
             <span className="block font-medium">{option.text}</span>
-            {open && <span className="mt-2 block text-sm leading-6 text-muted-foreground">{option.reply}</span>}
+            {open && <span className={`mt-2 block text-sm leading-6 ${resultTone(option.correct)}`}>{option.reply}</span>}
           </button>
         );
       })}

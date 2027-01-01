@@ -8,6 +8,7 @@
   --color-ink-3: var(--ink-3);
   --color-load: var(--load);
   --color-fail: var(--fail);
+  --color-ok: var(--ok);
   --color-proposal: var(--proposal);
   --color-gauge: var(--gauge);
 }
@@ -37,6 +38,7 @@
   --destructive: #b8291b;
   --load: #a14f00;
   --fail: #b8291b;
+  --ok: #157347;
   --proposal: #1c57c9;
   --gauge: #7b848d;
   --chart-1: #15181b;
@@ -78,6 +80,7 @@
   --destructive: #ff8674;
   --load: #f2a24e;
   --fail: #ff8674;
+  --ok: #6ee7a0;
   --proposal: #8fb4ff;
   --gauge: #7d868f;
   --chart-1: #eceef0;
