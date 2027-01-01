@@ -71,6 +71,8 @@ export interface RuntimeReport {
   nodeStats: Map<string, NodeStat>;
   timeline: Array<{ t: number; throughput: number; p95Ms: number; errorRate: number; queueDepth: number; utilization: number }>;
   dataLoss: number;
+  tokenConsumption: number;
+  contextOverflows: number;
   redeliveredWork: number;
   databaseDemand: number;
   reads: number;
@@ -155,6 +157,8 @@ export function runCompiledGraph(
   const timeline: RuntimeReport["timeline"] = [];
   let parcelsRun = 0;
   let dataLoss = 0;
+  let tokenConsumption = 0;
+  let contextOverflows = 0;
   let redeliveredWork = 0;
   let databaseDemand = 0;
   let reads = 0;
@@ -162,6 +166,33 @@ export function runCompiledGraph(
   let queueDepthPeak = 0;
   let causationSeq = 0;
   const conservation = emptyConservation();
+  const liveNodes = graph.nodes.filter((node) => live.has(node.id));
+  const registry = liveNodes
+    .filter((node) => node.type === "tool-registry")
+    .sort((a, b) => b.config.exposedTools - a.config.exposedTools || b.config.toolSchemaTokens - a.config.toolSchemaTokens)[0];
+  const semantic = liveNodes
+    .filter((node) => node.type === "semantic-retrieval")
+    .sort((a, b) => a.config.exposedTools - b.config.exposedTools)[0];
+  const exposedTools = semantic?.config.semanticDiscovery
+    ? Math.min(semantic.config.exposedTools, registry?.config.exposedTools ?? semantic.config.exposedTools)
+    : (registry?.config.exposedTools ?? 0);
+  const toolTokens = exposedTools * (registry?.config.toolSchemaTokens ?? 180);
+  const contextWindows = liveNodes
+    .filter((node) => node.type === "context-manager" || node.type === "llm-provider")
+    .map((node) => node.config.contextCapacity)
+    .filter((capacity) => capacity > 0);
+  const rawWindow = contextWindows.length > 0 ? Math.min(...contextWindows) : 128000;
+  const hasContextManager = liveNodes.some((node) => node.type === "context-manager");
+  const window = fault.kind === "context-overflow" && !hasContextManager ? Math.round(rawWindow * 0.2) : rawWindow;
+  const usedContext = 6000 + workload.tokensPerRun + toolTokens + (fault.kind === "context-overflow" ? 20000 : 0);
+  const contextOverflow = track === "agentic" && usedContext > window;
+  const tokensPerExecutedRun = workload.tokensPerRun + toolTokens * 0.15;
+  const budgetLimits = liveNodes
+    .filter((node) => node.type === "token-budget" || node.type === "agent-harness")
+    .map((node) => node.config.tokenBudget)
+    .filter((budget) => budget > 0);
+  const budgetLimit = budgetLimits.length > 0 ? Math.min(...budgetLimits) : 0;
+  const tokenBudget = track === "agentic" && budgetLimit > 0 ? budgetLimit * Math.max(1, duration / 10) : 0;
 
   const syncTerminal = (origin: Origin) => {
     origin.completed = origin.completedAmount > CONSERVATION_EPSILON && outstandingAmount(origin) <= CONSERVATION_EPSILON && origin.failedAmount <= CONSERVATION_EPSILON;
@@ -702,8 +733,29 @@ export function runCompiledGraph(
         }
         if (node.type === "dead-letter-queue") {
           markFailure(cohort);
-          const stat = nodeStats.get(node.id);
-          if (stat) stat.processed += cohort.amount;
+          return;
+        }
+        if (track === "agentic" && node.type === "llm-provider") {
+          let amount = cohort.amount;
+          if (tokenBudget > 0 && tokensPerExecutedRun > 0) {
+            const affordable = Math.max(0, tokenBudget - tokenConsumption) / tokensPerExecutedRun;
+            if (affordable <= CONSERVATION_EPSILON) {
+              markFailure(cohort);
+              return;
+            }
+            if (affordable + CONSERVATION_EPSILON < amount) {
+              markFailure(cloneCohort(cohort, amount - affordable));
+              amount = affordable;
+            }
+          }
+          tokenConsumption += amount * tokensPerExecutedRun;
+          const executed = cloneCohort(cohort, amount);
+          if (contextOverflow) {
+            contextOverflows += amount;
+            markFailure(executed);
+            return;
+          }
+          markSuccess(executed);
           return;
         }
         if (node.mode === "dependency" || node.mode === "sink" || node.successorIds.filter((id) => nodes.get(id)?.type !== "dead-letter-queue").length === 0) {
@@ -818,6 +870,8 @@ export function runCompiledGraph(
     nodeStats,
     timeline,
     dataLoss,
+    tokenConsumption,
+    contextOverflows,
     redeliveredWork,
     databaseDemand,
     reads,

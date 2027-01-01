@@ -670,6 +670,269 @@ describe("graph engine review regressions", () => {
     expect(outcome.diagnostics.some((item) => item.code === "AMBIGUOUS_ROUTE")).toBe(true);
   });
 
+  it("counts each dead-letter delivery once", () => {
+    const architecture = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "api", type: "app-server", config: { capacityPerReplica: 2000, maxConcurrency: 2000, failureProbability: 1, retryPolicy: "none", maxRetries: 0, processingMs: 5 } },
+        { key: "dlq", type: "dead-letter-queue" },
+        { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+      ],
+      [
+        ["client", "api"],
+        ["api", "db"],
+        ["api", "dlq"],
+      ],
+    );
+    const outcome = run(architecture, "distributed", { arrivalRps: 7, readRatio: 1, writeRatio: 0, durationSec: 5 });
+    const dlq = outcome.result?.nodes.find((node) => node.type === "dead-letter-queue");
+    expect(outcome.failedOriginal).toBe(35);
+    expect(dlq?.throughput).toBe(7);
+    expect(outcome.conservation.maxAbsError).toBeLessThanOrEqual(1e-6);
+    expect(outcome.conservation.childMaxAbsError).toBeLessThanOrEqual(1e-6);
+  });
+
+  it("counts unauthorized execution when any reachable tool path is unprotected", () => {
+    const mixed = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "harness", type: "agent-harness" },
+        { key: "rbac", type: "rbac-service", config: { permissionFilter: true } },
+        { key: "protected", type: "tool-execution" },
+        { key: "open", type: "tool-execution" },
+      ],
+      [
+        ["client", "harness"],
+        ["harness", "rbac"],
+        ["rbac", "protected"],
+        ["harness", "open"],
+      ],
+    );
+    const rbac = mixed.nodes.find((node) => node.type === "rbac-service");
+    if (rbac) rbac.tenantScope = "tenant-north";
+    const reversed = { ...mixed, nodes: [...mixed.nodes].reverse() };
+    const runMixed = (architecture: Architecture) =>
+      runGraphSimulation({
+        architecture,
+        workload: workload({ agentRunsPerSec: 4, durationSec: 6 }),
+        fault: { kind: "unauthorized-tool", atSec: 1 },
+        seed: 3,
+        track: "agentic",
+      });
+    const baseline = runMixed(mixed);
+    const swapped = runMixed(reversed);
+    const remapped = runMixed(remapIds(mixed));
+    expect(baseline.result?.unauthorizedExecutions ?? 0).toBeGreaterThan(0);
+    expect(swapped.result?.unauthorizedExecutions).toBe(baseline.result?.unauthorizedExecutions);
+    expect(remapped.result?.unauthorizedExecutions).toBe(baseline.result?.unauthorizedExecutions);
+  });
+
+  it("rejects ambiguous selector stores and keeps a single selector stable across order and ids", () => {
+    const ambiguous = buildGraph(
+      [
+        { key: "browser", type: "browser-client" },
+        { key: "app", type: "react-app", config: { mountedComponents: 24 } },
+        { key: "narrow", type: "selector-store", config: { subscribersPerEvent: 4 } },
+        { key: "wide", type: "selector-store", config: { subscribersPerEvent: 400 } },
+      ],
+      [
+        ["browser", "app"],
+        ["app", "narrow"],
+        ["app", "wide"],
+      ],
+    );
+    const reversed = { ...ambiguous, nodes: [...ambiguous.nodes].reverse() };
+    for (const architecture of [ambiguous, reversed, remapIds(ambiguous)]) {
+      const compiled = compileArchitecture(architecture);
+      expect(compiled.graph).toBeNull();
+      expect(compiled.diagnostics.some((item) => item.code === "AMBIGUOUS_ROUTE")).toBe(true);
+      const outcome = runGraphSimulation({
+        architecture,
+        workload: workload({ eventsPerSec: 10, durationSec: 6 }),
+        fault: noFault,
+        seed: 7,
+        track: "frontend",
+      });
+      expect(outcome.result).toBeNull();
+      expect(outcome.diagnostics.some((item) => item.code === "AMBIGUOUS_ROUTE")).toBe(true);
+    }
+
+    const single = buildGraph(
+      [
+        { key: "browser", type: "browser-client" },
+        { key: "app", type: "react-app", config: { mountedComponents: 24 } },
+        { key: "narrow", type: "selector-store", config: { subscribersPerEvent: 4 } },
+      ],
+      [
+        ["browser", "app"],
+        ["app", "narrow"],
+      ],
+    );
+    const load = { eventsPerSec: 10, durationSec: 6 };
+    const baseline = run(single, "frontend", load).result;
+    const swapped = run({ ...single, nodes: [...single.nodes].reverse() }, "frontend", load).result;
+    const remapped = run(remapIds(single), "frontend", load).result;
+    expect(baseline?.mainThreadUtilization).toBe(0.042);
+    expect(swapped?.mainThreadUtilization).toBe(baseline?.mainThreadUtilization);
+    expect(remapped?.mainThreadUtilization).toBe(baseline?.mainThreadUtilization);
+  });
+
+  it("measures light-tenant completion from workload, scheduling, and completed work", () => {
+    const open = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "api", type: "app-server", config: { capacityPerReplica: 2000, maxConcurrency: 2000, failureProbability: 0 } },
+        { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+      ],
+      [
+        ["client", "api"],
+        ["api", "db"],
+      ],
+    );
+    const unrestricted = runGraphSimulation({
+      architecture: open,
+      workload: workload({ arrivalRps: 2, durationSec: 5, readRatio: 1, writeRatio: 0, heavyTenantShare: 0.9, tenants: 8 }),
+      fault: { kind: "tenant-starvation", atSec: 1 },
+      seed: 7,
+      track: "distributed",
+    });
+    expect(unrestricted.completedOriginal).toBe(10);
+    expect(unrestricted.result?.lightTenantCompletion).toBe(1);
+
+    const unfair = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "worker", type: "worker", config: { scheduling: "fifo", fairScheduling: false, perTenantLimit: 0, capacityPerReplica: 4, maxConcurrency: 4, failureProbability: 0 } },
+        { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+      ],
+      [
+        ["client", "worker"],
+        ["worker", "db"],
+      ],
+    );
+    const fair = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "worker", type: "worker", config: { scheduling: "fair", fairScheduling: true, perTenantLimit: 4, capacityPerReplica: 4, maxConcurrency: 4, failureProbability: 0 } },
+        { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+      ],
+      [
+        ["client", "worker"],
+        ["worker", "db"],
+      ],
+    );
+    const starvedLoad = { arrivalRps: 20, durationSec: 5, readRatio: 1, writeRatio: 0, heavyTenantShare: 0.9, tenants: 8 };
+    const unfairStarved = runGraphSimulation({
+      architecture: unfair,
+      workload: workload(starvedLoad),
+      fault: { kind: "tenant-starvation", atSec: 1 },
+      seed: 7,
+      track: "distributed",
+    });
+    const fairStarved = runGraphSimulation({
+      architecture: fair,
+      workload: workload(starvedLoad),
+      fault: { kind: "tenant-starvation", atSec: 1 },
+      seed: 7,
+      track: "distributed",
+    });
+    expect(unfairStarved.completedOriginal).toBeLessThan(unfairStarved.conservation.ingress);
+    expect(unfairStarved.result?.lightTenantCompletion ?? 1).toBeLessThan(fairStarved.result?.lightTenantCompletion ?? 0);
+    expect(fairStarved.result?.lightTenantCompletion ?? 0).toBeGreaterThan(0);
+  });
+
+  it("bases agentic tokens, overflow, and budget enforcement on executed work", () => {
+    const limited = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "agent", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "llm", type: "llm-provider", config: { requestsPerMinute: 60, maxConcurrency: 1, contextCapacity: 128000, processingMs: 20 } },
+      ],
+      [
+        ["client", "agent"],
+        ["agent", "llm"],
+      ],
+    );
+    const constrained = runGraphSimulation({
+      architecture: limited,
+      workload: workload({ agentRunsPerSec: 10, tokensPerRun: 1000, durationSec: 6 }),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    expect(constrained.completedOriginal).toBeLessThan(constrained.conservation.ingress);
+    expect(constrained.result?.tokenConsumption ?? 0).toBeCloseTo(constrained.completedOriginal * 1000, 0);
+    expect(constrained.result?.tokenConsumption ?? 0).toBeLessThan(constrained.conservation.ingress * 1000);
+
+    const overflowing = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "agent", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "context", type: "context-manager", config: { contextCapacity: 4000 } },
+        { key: "llm", type: "llm-provider", config: { contextCapacity: 4000, requestsPerMinute: 6000, maxConcurrency: 40 } },
+      ],
+      [
+        ["client", "agent"],
+        ["agent", "context"],
+        ["context", "llm"],
+      ],
+    );
+    const overflow = runGraphSimulation({
+      architecture: overflowing,
+      workload: workload({ agentRunsPerSec: 2, tokensPerRun: 2000, durationSec: 5 }),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    expect(overflow.result?.contextOverflows ?? 0).toBeGreaterThan(1);
+    expect(overflow.completedOriginal).toBe(0);
+    expect(overflow.failedOriginal).toBeGreaterThan(0);
+
+    const budgeted = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "agent", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "llm", type: "llm-provider", config: { contextCapacity: 128000, requestsPerMinute: 6000, maxConcurrency: 40 } },
+        { key: "budget", type: "token-budget", config: { tokenBudget: 2500 } },
+      ],
+      [
+        ["client", "agent"],
+        ["agent", "llm"],
+        ["agent", "budget"],
+      ],
+    );
+    const openBudget = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "agent", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "llm", type: "llm-provider", config: { contextCapacity: 128000, requestsPerMinute: 6000, maxConcurrency: 40 } },
+      ],
+      [
+        ["client", "agent"],
+        ["agent", "llm"],
+      ],
+    );
+    const budgetLoad = { agentRunsPerSec: 2, tokensPerRun: 1000, durationSec: 5 };
+    const enforced = runGraphSimulation({
+      architecture: budgeted,
+      workload: workload(budgetLoad),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    const open = runGraphSimulation({
+      architecture: openBudget,
+      workload: workload(budgetLoad),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    expect(enforced.completedOriginal).toBeLessThan(open.completedOriginal);
+    expect(enforced.result?.tokenConsumption ?? 0).toBeLessThanOrEqual(2500);
+    expect(enforced.result?.tokenConsumption ?? 0).toBeGreaterThan(0);
+    expect(enforced.result?.estimatedCostUsd ?? 0).toBeGreaterThan(0);
+  });
+
   it("exercises public and hidden checks for all three scenario tracks", () => {
     for (const scenario of SCENARIOS) {
       const architecture =

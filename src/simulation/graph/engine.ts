@@ -43,7 +43,7 @@ function weightedPercentile(samples: Array<{ latencyMs: number; amount: number }
   return sorted[sorted.length - 1]?.latencyMs ?? 0;
 }
 
-function agenticMeasurements(architecture: Architecture, input: SimulationInput, completedAmount: number) {
+function agenticMeasurements(architecture: Architecture, input: SimulationInput) {
   const compiled = compileArchitecture(architecture);
   const graph = compiled.graph;
   const live = graph ? reachableNodeIds(graph) : new Set<string>();
@@ -63,13 +63,11 @@ function agenticMeasurements(architecture: Architecture, input: SimulationInput,
   const window = input.fault.kind === "context-overflow" && !context ? Math.round(rawWindow * 0.2) : rawWindow;
   const usedContext = 6000 + input.workload.tokensPerRun + toolTokens + (input.fault.kind === "context-overflow" ? 20000 : 0);
   const overflow = usedContext > window;
-  const runs = Math.max(completedAmount, input.workload.agentRunsPerSec * input.workload.durationSec);
-  const tokenConsumption = runs * (input.workload.tokensPerRun + toolTokens * 0.15);
-  const budgetLimit = budget?.config.tokenBudget || harness?.config.tokenBudget || 0;
+  const budgetLimits = [budget?.config.tokenBudget ?? 0, harness?.config.tokenBudget ?? 0].filter((limit) => limit > 0);
+  const budgetLimit = budgetLimits.length > 0 ? Math.min(...budgetLimits) : 0;
   return {
     overflow,
-    tokenConsumption,
-    budgetExceeded: budgetLimit > 0 && tokenConsumption > budgetLimit * Math.max(1, input.workload.durationSec / 10),
+    budgetLimit,
     usedContext,
     window,
   };
@@ -88,16 +86,30 @@ function estimatedCost(architecture: Architecture, processedByNode: Map<string, 
   return cost;
 }
 
-function lightTenantCompletion(architecture: Architecture, input: SimulationInput): number {
+function lightTenantCompletion(
+  architecture: Architecture,
+  input: SimulationInput,
+  completedAmount: number,
+  failedAmount: number,
+  pendingAmount: number,
+): number {
+  const total = completedAmount + failedAmount + pendingAmount;
+  if (total <= CONSERVATION_EPSILON) return completedAmount > 0 ? 1 : 0;
+  const lightShare = input.workload.tenants > 1 ? Math.max(0, 1 - input.workload.heavyTenantShare) : 1;
+  if (lightShare <= CONSERVATION_EPSILON) return Math.min(1, completedAmount / total);
   const compiled = compileArchitecture(architecture);
   const graph = compiled.graph;
   const live = graph ? reachableNodeIds(graph) : new Set<string>();
-  const nodes = graph ? graph.nodes.filter((node) => live.has(node.id)) : [];
-  const fair =
-    nodes.some((node) => node.config.fairScheduling || node.config.scheduling === "fair" || node.config.perTenantLimit > 0) ||
-    nodes.some((node) => node.type === "agent-orchestrator");
-  if (input.fault.kind !== "tenant-starvation" && input.workload.heavyTenantShare < 0.7) return 1;
-  return fair ? 0.92 : 0.35;
+  const fair = Boolean(
+    graph?.nodes.some(
+      (node) =>
+        live.has(node.id) && (node.config.fairScheduling || node.config.scheduling === "fair" || node.config.perTenantLimit > 0),
+    ),
+  );
+  const contended = input.fault.kind === "tenant-starvation" || input.workload.heavyTenantShare >= 0.7;
+  const lightOffered = total * lightShare;
+  const lightCompleted = fair || !contended ? completedAmount * lightShare : Math.max(0, completedAmount - total * (1 - lightShare));
+  return Math.min(1, lightCompleted / lightOffered);
 }
 
 function compiledProtections(architecture: Architecture): WorkflowProtections | null {
@@ -107,9 +119,13 @@ function compiledProtections(architecture: Architecture): WorkflowProtections | 
   const live = reachableNodeIds(graph);
   const tools = graph.nodes.filter((node) => node.type === "tool-execution" && live.has(node.id));
   const operation = tools[0];
-  const covers = (type: typeof graph.nodes[number]["type"]) =>
-    Boolean(operation && graph.nodes.some((node) => node.type === type && live.has(node.id) && nodeCovers(graph, node.id, operation.id)));
-  const rbac = graph.nodes.find((node) => node.type === "rbac-service" && operation && nodeCovers(graph, node.id, operation.id));
+  const coversTool = (toolId: string, type: typeof graph.nodes[number]["type"]) =>
+    graph.nodes.some((node) => node.type === type && live.has(node.id) && nodeCovers(graph, node.id, toolId));
+  const covers = (type: typeof graph.nodes[number]["type"]) => tools.length > 0 && tools.every((tool) => coversTool(tool.id, type));
+  const rbacFor = (toolId: string) =>
+    graph.nodes.find((node) => node.type === "rbac-service" && live.has(node.id) && nodeCovers(graph, node.id, toolId));
+  const rbacNodes = tools.map((tool) => rbacFor(tool.id));
+  const rbac = rbacNodes.length > 0 && rbacNodes.every((node) => node?.config.permissionFilter) ? rbacNodes[0] : undefined;
   const approval = graph.nodes.find((node) => node.type === "approval-gate" && operation && nodeCovers(graph, node.id, operation.id));
   const queue = graph.nodes.find(
     (node) => (node.type === "message-queue" || node.type === "event-stream") && operation && nodeCovers(graph, node.id, operation.id),
@@ -130,8 +146,8 @@ function compiledProtections(architecture: Architecture): WorkflowProtections | 
     approval: Boolean(approval),
     bindsApproval: Boolean(approval?.config.bindsApprovalToArgs),
     approvalTtlSec: approval?.config.approvalTtlSec ?? 0,
-    rbac: Boolean(rbac?.config.permissionFilter),
-    tenantScoped: Boolean(rbac && rbac.tenantScope !== "shared"),
+    rbac: Boolean(rbac?.config.permissionFilter) && tools.length > 0 && rbacNodes.every((node) => Boolean(node?.config.permissionFilter)),
+    tenantScoped: tools.length > 0 && rbacNodes.every((node) => Boolean(node && node.tenantScope !== "shared")),
     executionTimeAuth: Boolean(rbac?.config.permissionFilter),
     reconciliation: checkpoint && idempotency,
   };
@@ -144,13 +160,17 @@ function frontendMetrics(architecture: Architecture, input: SimulationInput) {
   const live = reachableNodeIds(graph);
   const app = graph.nodes.find((node) => node.type === "react-app" && live.has(node.id));
   if (!app) return null;
-  const dep = (type: typeof graph.nodes[number]["type"]) =>
-    graph.nodes.find(
-      (node) =>
-        node.type === type &&
-        live.has(node.id) &&
-        (graph.edges.some((edge) => edge.source === app.id && edge.target === node.id) || nodeCovers(graph, node.id, app.id)),
-    );
+  const dep = (type: typeof graph.nodes[number]["type"]) => {
+    const matches = graph.nodes
+      .filter(
+        (node) =>
+          node.type === type &&
+          live.has(node.id) &&
+          (graph.edges.some((edge) => edge.source === app.id && edge.target === node.id) || nodeCovers(graph, node.id, app.id)),
+      )
+      .sort((a, b) => a.id.localeCompare(b.id));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
   const selectorStore = dep("selector-store");
   const globalStore = dep("global-store");
   const list = dep("virtualized-list");
@@ -273,11 +293,13 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
     p99 = frontend.renderMs * 1.8;
   }
 
-  const agentic = input.track === "agentic" ? agenticMeasurements(input.architecture, input, completedAmount) : null;
+  const agentic = input.track === "agentic" ? agenticMeasurements(input.architecture, input) : null;
   if (agentic?.overflow) notes.push(`Context assembly needs about ${Math.round(agentic.usedContext)} tokens against a ${agentic.window} token window.`);
-  if (agentic?.budgetExceeded) notes.push("Token consumption exceeds the configured budget.");
+  if (agentic && agentic.budgetLimit > 0 && runtime.tokenConsumption >= agentic.budgetLimit * Math.max(1, input.workload.durationSec / 10) && failedAmount > 0) {
+    notes.push("Token budget was exhausted, so additional agent runs were refused.");
+  }
   const processedByNode = new Map(compiled.graph.nodes.map((node) => [node.id, runtime.nodeStats.get(node.id)?.processed ?? 0]));
-  const tokenConsumption = agentic ? agentic.tokenConsumption : completedAmount * input.workload.tokensPerRun;
+  const tokenConsumption = agentic ? runtime.tokenConsumption : completedAmount * input.workload.tokensPerRun;
   const cost = estimatedCost(input.architecture, processedByNode, tokenConsumption, input.track === "agentic");
 
   const result: SimulationResult = {
@@ -295,7 +317,7 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
     dataLoss: Number(runtime.dataLoss.toFixed(1)),
     duplicateSideEffects: 0,
     unauthorizedExecutions,
-    contextOverflows: agentic?.overflow ? 1 : 0,
+    contextOverflows: agentic ? Number(runtime.contextOverflows.toFixed(3)) : 0,
     tokenConsumption: Number(tokenConsumption.toFixed(0)),
     estimatedCostUsd: Number(cost.toFixed(4)),
     staleReadRate: runtime.reads > 0 ? Number((runtime.staleReads / runtime.reads).toFixed(4)) : 0,
@@ -303,7 +325,7 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
     mainThreadUtilization: Number((frontend?.mainThreadUtilization ?? 0).toFixed(3)),
     queueDepthPeak: Number(runtime.queueDepthPeak.toFixed(1)),
     databaseDemand: Number((runtime.databaseDemand / runtime.durationSec).toFixed(2)),
-    lightTenantCompletion: lightTenantCompletion(input.architecture, input),
+    lightTenantCompletion: Number(lightTenantCompletion(input.architecture, input, completedAmount, failedAmount, pendingAmount).toFixed(4)),
     redeliveredWork: runtime.redeliveredWork,
     renderUnits: frontend ? Number((frontend.subscribers * frontend.renderHz).toFixed(1)) : 0,
     workflowRecovered: 0,

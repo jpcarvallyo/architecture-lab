@@ -198,9 +198,16 @@ function assignMode(
     return "split";
   }
   if (node.type === "react-app") {
-    if (successors.every((successor) => RENDER_DEPENDENCIES.has(successor.type))) return "dependency";
-    diagnostics.push(diagnostic("AMBIGUOUS_ROUTE", "A React app may only connect to render dependencies.", node.id));
-    return "reject";
+    if (!successors.every((successor) => RENDER_DEPENDENCIES.has(successor.type))) {
+      diagnostics.push(diagnostic("AMBIGUOUS_ROUTE", "A React app may only connect to render dependencies.", node.id));
+      return "reject";
+    }
+    const dependencyTypes = successors.map((successor) => successor.type);
+    if (new Set(dependencyTypes).size !== dependencyTypes.length) {
+      diagnostics.push(diagnostic("AMBIGUOUS_ROUTE", "A React app has more than one dependency of the same render role.", node.id));
+      return "reject";
+    }
+    return "dependency";
   }
   if (CACHE_ASIDE_HOSTS.has(node.type) && successorIds.length > 1) {
     const caches = successors.filter((successor) => CACHE_TYPES.has(successor.type));
