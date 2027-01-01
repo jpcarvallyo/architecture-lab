@@ -933,6 +933,276 @@ describe("graph engine review regressions", () => {
     expect(enforced.result?.estimatedCostUsd ?? 0).toBeGreaterThan(0);
   });
 
+  it("does not credit an unprotected approval path from a protected sibling", () => {
+    const mixed = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "harness", type: "agent-harness" },
+        { key: "approval", type: "approval-gate", config: { bindsApprovalToArgs: true } },
+        { key: "tool-a", type: "tool-execution" },
+        { key: "tool-b", type: "tool-execution" },
+      ],
+      [
+        ["client", "harness"],
+        ["harness", "approval"],
+        ["approval", "tool-a"],
+        ["harness", "tool-b"],
+      ],
+    );
+    const runMixed = (architecture: Architecture) =>
+      runGraphSimulation({
+        architecture,
+        workload: workload({ agentRunsPerSec: 2, durationSec: 6 }),
+        fault: { kind: "approval-param-change", atSec: 1 },
+        seed: 7,
+        track: "agentic",
+      });
+    const baseline = runMixed(mixed);
+    const reversed = runMixed({ ...mixed, nodes: [...mixed.nodes].reverse() });
+    const remapped = runMixed(remapIds(mixed));
+    expect(baseline.result?.alteredExecutions).toBe(1);
+    expect(reversed.result?.alteredExecutions).toBe(baseline.result?.alteredExecutions);
+    expect(remapped.result?.alteredExecutions).toBe(baseline.result?.alteredExecutions);
+
+    const protectedRun = runGraphSimulation({
+      architecture: campaignFixture(),
+      workload: workload({ agentRunsPerSec: 2, durationSec: 6 }),
+      fault: { kind: "approval-param-change", atSec: 1 },
+      seed: 7,
+      track: "agentic",
+    });
+    expect(protectedRun.result?.alteredExecutions).toBe(0);
+  });
+
+  it("applies context limits on the provider that actually executes the run", () => {
+    const architecture = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "agent", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "router", type: "model-router" },
+        { key: "llm-a", type: "llm-provider", config: { contextCapacity: 4000, requestsPerMinute: 6000, maxConcurrency: 40, processingMs: 20 } },
+        { key: "llm-b", type: "llm-provider", config: { contextCapacity: 128000, requestsPerMinute: 6000, maxConcurrency: 40, processingMs: 20 } },
+      ],
+      [
+        ["client", "agent"],
+        ["agent", "router"],
+        ["router", "llm-a"],
+        ["router", "llm-b"],
+      ],
+    );
+    const outcome = runGraphSimulation({
+      architecture,
+      workload: workload({ agentRunsPerSec: 2, tokensPerRun: 1000, durationSec: 5 }),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    expect(outcome.completedOriginal).toBeCloseTo(5, 5);
+    expect(outcome.failedOriginal).toBeCloseTo(5, 5);
+    expect(outcome.result?.contextOverflows ?? 0).toBeCloseTo(5, 5);
+    expect(outcome.conservation.maxAbsError).toBeLessThanOrEqual(1e-6);
+
+    const reversed = runGraphSimulation({
+      architecture: { ...architecture, nodes: [...architecture.nodes].reverse() },
+      workload: workload({ agentRunsPerSec: 2, tokensPerRun: 1000, durationSec: 5 }),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    const remapped = runGraphSimulation({
+      architecture: remapIds(architecture),
+      workload: workload({ agentRunsPerSec: 2, tokensPerRun: 1000, durationSec: 5 }),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    expect(reversed.completedOriginal).toBeCloseTo(outcome.completedOriginal, 5);
+    expect(remapped.completedOriginal).toBeCloseTo(outcome.completedOriginal, 5);
+
+    const bothOpen = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "agent", type: "agent-harness", config: { tokenBudget: 0, capacityPerReplica: 50, maxConcurrency: 50 } },
+        { key: "router", type: "model-router" },
+        { key: "llm-a", type: "llm-provider", config: { contextCapacity: 128000, requestsPerMinute: 6000, maxConcurrency: 40, processingMs: 20 } },
+        { key: "llm-b", type: "llm-provider", config: { contextCapacity: 128000, requestsPerMinute: 6000, maxConcurrency: 40, processingMs: 20 } },
+      ],
+      [
+        ["client", "agent"],
+        ["agent", "router"],
+        ["router", "llm-a"],
+        ["router", "llm-b"],
+      ],
+    );
+    const open = runGraphSimulation({
+      architecture: bothOpen,
+      workload: workload({ agentRunsPerSec: 2, tokensPerRun: 1000, durationSec: 5 }),
+      fault: noFault,
+      seed: 7,
+      track: "agentic",
+    });
+    expect(open.completedOriginal).toBeCloseTo(10, 5);
+    expect(open.result?.contextOverflows ?? 0).toBe(0);
+  });
+
+  it("accounts for tenant completion from actual scheduling at the contention point", () => {
+    const chain = (upFair: boolean, downFair: boolean) =>
+      buildGraph(
+        [
+          { key: "client", type: "client" },
+          {
+            key: "up",
+            type: "worker",
+            config: {
+              replicas: 1,
+              scheduling: upFair ? "fair" : "fifo",
+              fairScheduling: upFair,
+              perTenantLimit: upFair ? 4 : 0,
+              capacityPerReplica: 4,
+              maxConcurrency: 4,
+              failureProbability: 0,
+            },
+          },
+          {
+            key: "down",
+            type: "worker",
+            config: {
+              replicas: 1,
+              scheduling: downFair ? "fair" : "fifo",
+              fairScheduling: downFair,
+              perTenantLimit: downFair ? 4 : 0,
+              capacityPerReplica: 500,
+              maxConcurrency: 500,
+              failureProbability: 0,
+            },
+          },
+          { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+        ],
+        [
+          ["client", "up"],
+          ["up", "down"],
+          ["down", "db"],
+        ],
+      );
+    const load = { arrivalRps: 20, durationSec: 5, readRatio: 1, writeRatio: 0, heavyTenantShare: 0.9, tenants: 8 };
+    const open = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "api", type: "app-server", config: { capacityPerReplica: 2000, maxConcurrency: 2000, failureProbability: 0 } },
+        { key: "db", type: "postgres", config: { readCapacity: 4000, writeCapacity: 2000, connectionPool: 200 } },
+      ],
+      [
+        ["client", "api"],
+        ["api", "db"],
+      ],
+    );
+    const unrestricted = runGraphSimulation({
+      architecture: open,
+      workload: workload({ ...load, arrivalRps: 2 }),
+      fault: noFault,
+      seed: 7,
+      track: "distributed",
+    });
+    expect(unrestricted.completedOriginal).toBe(10);
+    expect(unrestricted.result?.lightTenantCompletion).toBe(1);
+
+    const unfair = runGraphSimulation({ architecture: chain(false, false), workload: workload(load), fault: noFault, seed: 7, track: "distributed" });
+    const fair = runGraphSimulation({ architecture: chain(true, false), workload: workload(load), fault: noFault, seed: 7, track: "distributed" });
+    const downstreamFair = runGraphSimulation({ architecture: chain(false, true), workload: workload(load), fault: noFault, seed: 7, track: "distributed" });
+    expect(unfair.conservation.ingress).toBe(100);
+    expect(unfair.completedOriginal).toBe(20);
+    expect(unfair.pendingOriginal).toBe(80);
+    expect(unfair.result?.lightTenantCompletion).toBe(0);
+    expect(fair.completedOriginal).toBe(20);
+    expect(fair.result?.lightTenantCompletion ?? 0).toBeGreaterThan(unfair.result?.lightTenantCompletion ?? 1);
+    expect(downstreamFair.completedOriginal).toBe(unfair.completedOriginal);
+    expect(downstreamFair.pendingOriginal).toBe(unfair.pendingOriginal);
+    expect(downstreamFair.result?.lightTenantCompletion).toBe(unfair.result?.lightTenantCompletion);
+    expect(unfair.conservation.maxAbsError).toBeLessThanOrEqual(1e-6);
+    expect(fair.conservation.maxAbsError).toBeLessThanOrEqual(1e-6);
+    expect(downstreamFair.conservation.maxAbsError).toBeLessThanOrEqual(1e-6);
+
+    const downstreamArchitecture = chain(false, true);
+    const reversed = runGraphSimulation({
+      architecture: { ...downstreamArchitecture, nodes: [...downstreamArchitecture.nodes].reverse() },
+      workload: workload(load),
+      fault: noFault,
+      seed: 7,
+      track: "distributed",
+    });
+    const remapped = runGraphSimulation({
+      architecture: remapIds(downstreamArchitecture),
+      workload: workload(load),
+      fault: noFault,
+      seed: 7,
+      track: "distributed",
+    });
+    expect(reversed.completedOriginal).toBe(unfair.completedOriginal);
+    expect(reversed.result?.lightTenantCompletion).toBe(unfair.result?.lightTenantCompletion);
+    expect(remapped.completedOriginal).toBe(unfair.completedOriginal);
+    expect(remapped.result?.lightTenantCompletion).toBe(unfair.result?.lightTenantCompletion);
+  });
+
+  it("does not credit mixed checkpoint, lease, retry, idempotency, or reconciliation paths", () => {
+    const mixedWorkflow = buildGraph(
+      [
+        { key: "client", type: "client" },
+        { key: "harness", type: "agent-harness" },
+        { key: "queue", type: "message-queue", config: { visibilityTimeoutSec: 30, maxRetries: 3 } },
+        { key: "workflow", type: "workflow-engine", config: { maxRetries: 5, checkpointEnabled: true } },
+        { key: "checkpoint", type: "checkpoint-store" },
+        { key: "tool-a", type: "tool-execution" },
+        { key: "idem", type: "idempotency-store" },
+        { key: "tool-b", type: "tool-execution" },
+      ],
+      [
+        ["client", "harness"],
+        ["harness", "queue", "async"],
+        ["queue", "workflow", "async"],
+        ["workflow", "tool-a"],
+        ["workflow", "checkpoint"],
+        ["tool-a", "idem"],
+        ["harness", "tool-b"],
+      ],
+    );
+    const faults = ["crash-before-effect", "crash-after-effect", "redelivery", "external-timeout"] as const;
+    const measure = (architecture: Architecture, kind: (typeof faults)[number]) =>
+      runGraphSimulation({
+        architecture,
+        workload: workload({ agentRunsPerSec: 2, durationSec: 6 }),
+        fault: { kind, atSec: 1 },
+        seed: 7,
+        track: "agentic",
+      }).result;
+    for (const kind of faults) {
+      const baseline = measure(mixedWorkflow, kind);
+      const reversed = measure({ ...mixedWorkflow, nodes: [...mixedWorkflow.nodes].reverse() }, kind);
+      const remapped = measure(remapIds(mixedWorkflow), kind);
+      expect(baseline, kind).not.toBeNull();
+      expect(reversed?.workflowRecovered).toBe(baseline?.workflowRecovered);
+      expect(reversed?.duplicateSideEffects).toBe(baseline?.duplicateSideEffects);
+      expect(reversed?.blindRetries).toBe(baseline?.blindRetries);
+      expect(reversed?.safeResolutions).toBe(baseline?.safeResolutions);
+      expect(remapped?.workflowRecovered).toBe(baseline?.workflowRecovered);
+      expect(remapped?.duplicateSideEffects).toBe(baseline?.duplicateSideEffects);
+      expect(remapped?.blindRetries).toBe(baseline?.blindRetries);
+      expect(remapped?.safeResolutions).toBe(baseline?.safeResolutions);
+    }
+    expect(measure(mixedWorkflow, "crash-before-effect")?.workflowRecovered).toBe(0);
+    expect(measure(mixedWorkflow, "redelivery")?.duplicateSideEffects).toBe(1);
+    expect(measure(mixedWorkflow, "crash-after-effect")?.blindRetries).toBe(1);
+    expect(measure(mixedWorkflow, "external-timeout")?.safeResolutions).toBe(0);
+
+    const protectedCrash = measure(campaignFixture(), "crash-before-effect");
+    const protectedRedelivery = measure(campaignFixture(), "redelivery");
+    const protectedReconcile = measure(campaignFixture(), "crash-after-effect");
+    const protectedTimeout = measure(campaignFixture(), "external-timeout");
+    expect(protectedCrash?.workflowRecovered).toBe(1);
+    expect(protectedRedelivery?.duplicateSideEffects).toBe(0);
+    expect(protectedReconcile?.blindRetries).toBe(0);
+    expect(protectedTimeout?.safeResolutions).toBe(1);
+  });
+
   it("exercises public and hidden checks for all three scenario tracks", () => {
     for (const scenario of SCENARIOS) {
       const architecture =

@@ -30,6 +30,12 @@ function outstandingAmount(origin: { amount: number; completedAmount: number; fa
   return Math.max(0, origin.amount - origin.completedAmount - origin.failedAmount);
 }
 
+function conservedTotal(value: number): number {
+  const micros = value * 1_000_000;
+  const rounded = Math.round(micros);
+  return Math.abs(micros - rounded) <= 1e-3 ? rounded / 1_000_000 : value;
+}
+
 function weightedPercentile(samples: Array<{ latencyMs: number; amount: number }>, percentileRank: number): number {
   const sorted = samples.filter((sample) => sample.amount > CONSERVATION_EPSILON).sort((a, b) => a.latencyMs - b.latencyMs);
   const total = sorted.reduce((sum, sample) => sum + sample.amount, 0);
@@ -41,36 +47,6 @@ function weightedPercentile(samples: Array<{ latencyMs: number; amount: number }
     if (seen + CONSERVATION_EPSILON >= target) return sample.latencyMs;
   }
   return sorted[sorted.length - 1]?.latencyMs ?? 0;
-}
-
-function agenticMeasurements(architecture: Architecture, input: SimulationInput) {
-  const compiled = compileArchitecture(architecture);
-  const graph = compiled.graph;
-  const live = graph ? reachableNodeIds(graph) : new Set<string>();
-  const nodes = graph ? graph.nodes.filter((node) => live.has(node.id)) : [];
-  const ofType = (type: (typeof nodes)[number]["type"]) => nodes.filter((node) => node.type === type);
-  const llm = ofType("llm-provider")[0];
-  const registry = ofType("tool-registry")[0];
-  const semantic = ofType("semantic-retrieval")[0];
-  const context = ofType("context-manager")[0];
-  const budget = ofType("token-budget")[0];
-  const harness = ofType("agent-harness")[0];
-  const exposedTools = semantic?.config.semanticDiscovery
-    ? Math.min(semantic.config.exposedTools, registry?.config.exposedTools ?? semantic.config.exposedTools)
-    : (registry?.config.exposedTools ?? 0);
-  const toolTokens = exposedTools * (registry?.config.toolSchemaTokens ?? 180);
-  const rawWindow = context?.config.contextCapacity || llm?.config.contextCapacity || 128000;
-  const window = input.fault.kind === "context-overflow" && !context ? Math.round(rawWindow * 0.2) : rawWindow;
-  const usedContext = 6000 + input.workload.tokensPerRun + toolTokens + (input.fault.kind === "context-overflow" ? 20000 : 0);
-  const overflow = usedContext > window;
-  const budgetLimits = [budget?.config.tokenBudget ?? 0, harness?.config.tokenBudget ?? 0].filter((limit) => limit > 0);
-  const budgetLimit = budgetLimits.length > 0 ? Math.min(...budgetLimits) : 0;
-  return {
-    overflow,
-    budgetLimit,
-    usedContext,
-    window,
-  };
 }
 
 function estimatedCost(architecture: Architecture, processedByNode: Map<string, number>, tokenConsumption: number, agentic: boolean): number {
@@ -86,69 +62,58 @@ function estimatedCost(architecture: Architecture, processedByNode: Map<string, 
   return cost;
 }
 
-function lightTenantCompletion(
-  architecture: Architecture,
-  input: SimulationInput,
-  completedAmount: number,
-  failedAmount: number,
-  pendingAmount: number,
-): number {
-  const total = completedAmount + failedAmount + pendingAmount;
-  if (total <= CONSERVATION_EPSILON) return completedAmount > 0 ? 1 : 0;
-  const lightShare = input.workload.tenants > 1 ? Math.max(0, 1 - input.workload.heavyTenantShare) : 1;
-  if (lightShare <= CONSERVATION_EPSILON) return Math.min(1, completedAmount / total);
-  const compiled = compileArchitecture(architecture);
-  const graph = compiled.graph;
-  const live = graph ? reachableNodeIds(graph) : new Set<string>();
-  const fair = Boolean(
-    graph?.nodes.some(
-      (node) =>
-        live.has(node.id) && (node.config.fairScheduling || node.config.scheduling === "fair" || node.config.perTenantLimit > 0),
-    ),
-  );
-  const contended = input.fault.kind === "tenant-starvation" || input.workload.heavyTenantShare >= 0.7;
-  const lightOffered = total * lightShare;
-  const lightCompleted = fair || !contended ? completedAmount * lightShare : Math.max(0, completedAmount - total * (1 - lightShare));
-  return Math.min(1, lightCompleted / lightOffered);
-}
-
 function compiledProtections(architecture: Architecture): WorkflowProtections | null {
   const compiled = compileArchitecture(architecture);
   if (!compiled.graph) return null;
   const graph = compiled.graph;
   const live = reachableNodeIds(graph);
   const tools = graph.nodes.filter((node) => node.type === "tool-execution" && live.has(node.id));
-  const operation = tools[0];
-  const coversTool = (toolId: string, type: typeof graph.nodes[number]["type"]) =>
-    graph.nodes.some((node) => node.type === type && live.has(node.id) && nodeCovers(graph, node.id, toolId));
-  const covers = (type: typeof graph.nodes[number]["type"]) => tools.length > 0 && tools.every((tool) => coversTool(tool.id, type));
-  const rbacFor = (toolId: string) =>
-    graph.nodes.find((node) => node.type === "rbac-service" && live.has(node.id) && nodeCovers(graph, node.id, toolId));
-  const rbacNodes = tools.map((tool) => rbacFor(tool.id));
-  const rbac = rbacNodes.length > 0 && rbacNodes.every((node) => node?.config.permissionFilter) ? rbacNodes[0] : undefined;
-  const approval = graph.nodes.find((node) => node.type === "approval-gate" && operation && nodeCovers(graph, node.id, operation.id));
-  const queue = graph.nodes.find(
-    (node) => (node.type === "message-queue" || node.type === "event-stream") && operation && nodeCovers(graph, node.id, operation.id),
-  );
-  const workflow = graph.nodes.find((node) => node.type === "workflow-engine" && live.has(node.id));
-  const checkpoint = graph.nodes.some(
-    (node) => node.type === "checkpoint-store" && workflow && graph.edges.some((edge) => edge.source === workflow.id && edge.target === node.id),
-  );
+  const covering = (toolId: string, type: typeof graph.nodes[number]["type"]) =>
+    graph.nodes.filter((node) => node.type === type && live.has(node.id) && nodeCovers(graph, node.id, toolId));
+  const rbacNodes = tools.map((tool) => covering(tool.id, "rbac-service")[0]);
+  const approvalCover = tools.map((tool) => covering(tool.id, "approval-gate"));
+  const queueCover = tools.map((tool) => {
+    const queues = covering(tool.id, "message-queue");
+    return queues.length > 0 ? queues : covering(tool.id, "event-stream");
+  });
+  const workflowCover = tools.map((tool) => covering(tool.id, "workflow-engine"));
+  const checkpointed = (workflowId: string) =>
+    graph.nodes.some(
+      (node) =>
+        node.type === "checkpoint-store" &&
+        live.has(node.id) &&
+        graph.edges.some((edge) => edge.source === workflowId && edge.target === node.id),
+    );
+  const checkpoint = tools.length > 0 && workflowCover.every((workflows) => workflows.length > 0 && workflows.every((workflow) => checkpointed(workflow.id)));
   const idempotency =
-    covers("idempotency-store") ||
-    Boolean(operation && graph.edges.some((edge) => edge.source === operation.id && graph.nodes.find((node) => node.id === edge.target)?.type === "idempotency-store")) ||
-    Boolean(operation?.config.idempotencyEnabled);
+    tools.length > 0 &&
+    tools.every((tool) => {
+      const store =
+        covering(tool.id, "idempotency-store").length > 0 ||
+        graph.edges.some((edge) => edge.source === tool.id && graph.nodes.find((node) => node.id === edge.target)?.type === "idempotency-store");
+      return store || tool.config.idempotencyEnabled;
+    });
+  const approval = tools.length > 0 && approvalCover.every((nodes) => nodes.length > 0);
+  const queue = tools.length > 0 && queueCover.every((nodes) => nodes.length > 0);
+  const approvalNodes = approvalCover.flat();
   return {
     checkpoints: checkpoint,
-    lease: Boolean(queue && queue.config.visibilityTimeoutSec > 0),
-    boundedRetry: (queue?.config.maxRetries ?? 0) > 0 || (workflow?.config.maxRetries ?? 0) > 0 || (operation?.config.maxRetries ?? 0) > 0,
+    lease: queue && queueCover.every((nodes) => nodes.every((node) => node.config.visibilityTimeoutSec > 0)),
+    boundedRetry:
+      tools.length > 0 &&
+      tools.every(
+        (tool, index) =>
+          tool.config.maxRetries > 0 ||
+          queueCover[index].some((node) => node.config.maxRetries > 0) ||
+          workflowCover[index].some((node) => node.config.maxRetries > 0),
+      ),
     idempotency,
-    approval: Boolean(approval),
-    bindsApproval: Boolean(approval?.config.bindsApprovalToArgs),
-    approvalTtlSec: approval?.config.approvalTtlSec ?? 0,
-    rbac: Boolean(rbac?.config.permissionFilter) && tools.length > 0 && rbacNodes.every((node) => Boolean(node?.config.permissionFilter)),
+    approval,
+    bindsApproval: approval && approvalNodes.every((node) => node.config.bindsApprovalToArgs),
+    approvalTtlSec: approval ? Math.min(...approvalNodes.map((node) => node.config.approvalTtlSec)) : 0,
+    rbac: tools.length > 0 && rbacNodes.every((node) => Boolean(node?.config.permissionFilter)),
     tenantScoped: tools.length > 0 && rbacNodes.every((node) => Boolean(node && node.tenantScope !== "shared")),
-    executionTimeAuth: Boolean(rbac?.config.permissionFilter),
+    executionTimeAuth: tools.length > 0 && rbacNodes.every((node) => Boolean(node?.config.permissionFilter)),
     reconciliation: checkpoint && idempotency,
   };
 }
@@ -246,9 +211,9 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
 
   const parents = runtime.origins.filter((origin) => !origin.child);
   const parentIds = new Set(parents.map((origin) => origin.causationId));
-  const completedAmount = parents.reduce((sum, origin) => sum + origin.completedAmount, 0);
-  const failedAmount = parents.reduce((sum, origin) => sum + origin.failedAmount, 0);
-  const pendingAmount = parents.reduce((sum, origin) => sum + outstandingAmount(origin), 0);
+  const completedAmount = conservedTotal(parents.reduce((sum, origin) => sum + origin.completedAmount, 0));
+  const failedAmount = conservedTotal(parents.reduce((sum, origin) => sum + origin.failedAmount, 0));
+  const pendingAmount = conservedTotal(parents.reduce((sum, origin) => sum + outstandingAmount(origin), 0));
   const latencySamples = runtime.cohortLatencies.filter((sample) => parentIds.has(sample.causationId));
   const frontend = input.track === "frontend" ? frontendMetrics(input.architecture, input) : null;
   const live = reachableNodeIds(compiled.graph);
@@ -293,13 +258,12 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
     p99 = frontend.renderMs * 1.8;
   }
 
-  const agentic = input.track === "agentic" ? agenticMeasurements(input.architecture, input) : null;
-  if (agentic?.overflow) notes.push(`Context assembly needs about ${Math.round(agentic.usedContext)} tokens against a ${agentic.window} token window.`);
-  if (agentic && agentic.budgetLimit > 0 && runtime.tokenConsumption >= agentic.budgetLimit * Math.max(1, input.workload.durationSec / 10) && failedAmount > 0) {
-    notes.push("Token budget was exhausted, so additional agent runs were refused.");
+  if (input.track === "agentic" && runtime.contextOverflows > CONSERVATION_EPSILON) {
+    notes.push("At least one agent execution path exceeded the context window configured on that path.");
   }
+  if (runtime.budgetLimited) notes.push("Token budget was exhausted, so additional agent runs were refused.");
   const processedByNode = new Map(compiled.graph.nodes.map((node) => [node.id, runtime.nodeStats.get(node.id)?.processed ?? 0]));
-  const tokenConsumption = agentic ? runtime.tokenConsumption : completedAmount * input.workload.tokensPerRun;
+  const tokenConsumption = input.track === "agentic" ? runtime.tokenConsumption : completedAmount * input.workload.tokensPerRun;
   const cost = estimatedCost(input.architecture, processedByNode, tokenConsumption, input.track === "agentic");
 
   const result: SimulationResult = {
@@ -317,7 +281,7 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
     dataLoss: Number(runtime.dataLoss.toFixed(1)),
     duplicateSideEffects: 0,
     unauthorizedExecutions,
-    contextOverflows: agentic ? Number(runtime.contextOverflows.toFixed(3)) : 0,
+    contextOverflows: input.track === "agentic" ? Number(runtime.contextOverflows.toFixed(3)) : 0,
     tokenConsumption: Number(tokenConsumption.toFixed(0)),
     estimatedCostUsd: Number(cost.toFixed(4)),
     staleReadRate: runtime.reads > 0 ? Number((runtime.staleReads / runtime.reads).toFixed(4)) : 0,
@@ -325,7 +289,7 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
     mainThreadUtilization: Number((frontend?.mainThreadUtilization ?? 0).toFixed(3)),
     queueDepthPeak: Number(runtime.queueDepthPeak.toFixed(1)),
     databaseDemand: Number((runtime.databaseDemand / runtime.durationSec).toFixed(2)),
-    lightTenantCompletion: Number(lightTenantCompletion(input.architecture, input, completedAmount, failedAmount, pendingAmount).toFixed(4)),
+    lightTenantCompletion: Number((conservedTotal(runtime.lightIngress) > CONSERVATION_EPSILON ? conservedTotal(runtime.lightCompleted) / conservedTotal(runtime.lightIngress) : 1).toFixed(4)),
     redeliveredWork: runtime.redeliveredWork,
     renderUnits: frontend ? Number((frontend.subscribers * frontend.renderHz).toFixed(1)) : 0,
     workflowRecovered: 0,
@@ -372,7 +336,7 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
     conservation: runtime.conservation,
     grants: runtime.grants,
     cohortLatencies: runtime.cohortLatencies,
-    acceptedOriginal: parents.filter((origin) => origin.accepted).reduce((sum, origin) => sum + origin.amount, 0),
+    acceptedOriginal: conservedTotal(parents.filter((origin) => origin.accepted).reduce((sum, origin) => sum + origin.amount, 0)),
     completedOriginal: completedAmount,
     failedOriginal: failedAmount,
     pendingOriginal: pendingAmount,

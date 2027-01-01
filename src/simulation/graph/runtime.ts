@@ -25,6 +25,7 @@ interface Cohort {
   child: boolean;
   attempt: number;
   trafficClass: TrafficClass;
+  tenantId: string;
   amount: number;
   serviceMs: number;
   queueWaitMs: number;
@@ -52,6 +53,8 @@ interface Origin {
   maxChildLatency: number;
   latencyMs: number;
   sawAsync: boolean;
+  tenantId: string;
+  lightTenant: boolean;
 }
 
 interface NodeStat {
@@ -73,6 +76,9 @@ export interface RuntimeReport {
   dataLoss: number;
   tokenConsumption: number;
   contextOverflows: number;
+  budgetLimited: boolean;
+  lightIngress: number;
+  lightCompleted: number;
   redeliveredWork: number;
   databaseDemand: number;
   reads: number;
@@ -129,6 +135,77 @@ function cloneCohort(cohort: Cohort, amount: number): Cohort {
   return { ...cohort, amount };
 }
 
+function fairScheduling(node: CompiledNode): boolean {
+  return node.config.fairScheduling || node.config.scheduling === "fair" || node.config.perTenantLimit > 0;
+}
+
+function allocateService(cohorts: Cohort[], serveAmount: number, node: CompiledNode): number[] {
+  const shares = cohorts.map(() => 0);
+  const total = cohorts.reduce((sum, cohort) => sum + cohort.amount, 0);
+  if (total <= CONSERVATION_EPSILON || serveAmount <= CONSERVATION_EPSILON) return shares;
+  if (serveAmount + CONSERVATION_EPSILON >= total && node.config.perTenantLimit <= 0) {
+    return cohorts.map((cohort) => cohort.amount);
+  }
+  const groups = new Map<string, number[]>();
+  cohorts.forEach((cohort, index) => {
+    const list = groups.get(cohort.tenantId) ?? [];
+    list.push(index);
+    groups.set(cohort.tenantId, list);
+  });
+  const demandOf = (indexes: number[]) => indexes.reduce((sum, index) => sum + cohorts[index].amount, 0);
+  const cap = node.config.perTenantLimit > 0 ? node.config.perTenantLimit * TICK_SEC : Number.POSITIVE_INFINITY;
+  const quotas = new Map<string, number>();
+  let remaining = Math.min(serveAmount, total);
+  const tenantIds = [...groups.keys()];
+  if (fairScheduling(node)) {
+    let active = tenantIds.filter((id) => demandOf(groups.get(id) ?? []) > CONSERVATION_EPSILON);
+    for (let pass = 0; pass < tenantIds.length + 2 && remaining > CONSERVATION_EPSILON && active.length > 0; pass += 1) {
+      const slice = remaining / active.length;
+      const next: string[] = [];
+      for (const id of active) {
+        const indexes = groups.get(id) ?? [];
+        const already = quotas.get(id) ?? 0;
+        const room = Math.min(demandOf(indexes) - already, cap - already);
+        const grant = Math.max(0, Math.min(room, slice));
+        quotas.set(id, already + grant);
+        remaining -= grant;
+        if (room - grant > CONSERVATION_EPSILON) next.push(id);
+      }
+      active = next;
+    }
+  } else {
+    const ordered = tenantIds.sort((a, b) => Number(a.startsWith("light-")) - Number(b.startsWith("light-")) || a.localeCompare(b));
+    for (const id of ordered) {
+      const grant = Math.max(0, Math.min(demandOf(groups.get(id) ?? []), cap, remaining));
+      quotas.set(id, grant);
+      remaining -= grant;
+    }
+  }
+  for (const [id, indexes] of groups) {
+    const demand = demandOf(indexes);
+    const grant = quotas.get(id) ?? 0;
+    let assigned = 0;
+    indexes.forEach((index, offset) => {
+      const share = offset === indexes.length - 1 ? Math.max(0, grant - assigned) : demand > 0 ? cohorts[index].amount * (grant / demand) : 0;
+      shares[index] = Math.min(cohorts[index].amount, share);
+      assigned += shares[index];
+    });
+  }
+  return shares;
+}
+
+function tenantShares(workload: Workload): Array<{ tenantId: string; share: number; light: boolean }> {
+  if (workload.tenants <= 1) return [{ tenantId: "solo", share: 1, light: false }];
+  const heavyShare = Math.max(0, Math.min(1, workload.heavyTenantShare));
+  const lightShare = Math.max(0, 1 - heavyShare);
+  const lightCount = Math.max(1, workload.tenants - 1);
+  const shares = [{ tenantId: "heavy", share: heavyShare, light: false }];
+  for (let index = 0; index < lightCount; index += 1) {
+    shares.push({ tenantId: `light-${index}`, share: lightShare / lightCount, light: true });
+  }
+  return shares.filter((item) => item.share > CONSERVATION_EPSILON);
+}
+
 export function runCompiledGraph(
   graph: CompiledGraph,
   workload: Workload,
@@ -159,6 +236,7 @@ export function runCompiledGraph(
   let dataLoss = 0;
   let tokenConsumption = 0;
   let contextOverflows = 0;
+  let budgetLimited = false;
   let redeliveredWork = 0;
   let databaseDemand = 0;
   let reads = 0;
@@ -177,22 +255,33 @@ export function runCompiledGraph(
     ? Math.min(semantic.config.exposedTools, registry?.config.exposedTools ?? semantic.config.exposedTools)
     : (registry?.config.exposedTools ?? 0);
   const toolTokens = exposedTools * (registry?.config.toolSchemaTokens ?? 180);
-  const contextWindows = liveNodes
-    .filter((node) => node.type === "context-manager" || node.type === "llm-provider")
-    .map((node) => node.config.contextCapacity)
-    .filter((capacity) => capacity > 0);
-  const rawWindow = contextWindows.length > 0 ? Math.min(...contextWindows) : 128000;
-  const hasContextManager = liveNodes.some((node) => node.type === "context-manager");
-  const window = fault.kind === "context-overflow" && !hasContextManager ? Math.round(rawWindow * 0.2) : rawWindow;
   const usedContext = 6000 + workload.tokensPerRun + toolTokens + (fault.kind === "context-overflow" ? 20000 : 0);
-  const contextOverflow = track === "agentic" && usedContext > window;
   const tokensPerExecutedRun = workload.tokensPerRun + toolTokens * 0.15;
-  const budgetLimits = liveNodes
-    .filter((node) => node.type === "token-budget" || node.type === "agent-harness")
-    .map((node) => node.config.tokenBudget)
-    .filter((budget) => budget > 0);
-  const budgetLimit = budgetLimits.length > 0 ? Math.min(...budgetLimits) : 0;
-  const tokenBudget = track === "agentic" && budgetLimit > 0 ? budgetLimit * Math.max(1, duration / 10) : 0;
+  const budgetUsed = new Map<string, number>();
+  const reaches = (fromId: string, toId: string) => canReachNode(graph, fromId, toId);
+  const pathWindow = (provider: CompiledNode) => {
+    const managers = liveNodes.filter((node) => node.type === "context-manager" && reaches(node.id, provider.id));
+    const capacities = [provider.config.contextCapacity, ...managers.map((node) => node.config.contextCapacity)].filter((capacity) => capacity > 0);
+    const rawWindow = capacities.length > 0 ? Math.min(...capacities) : 128000;
+    return fault.kind === "context-overflow" && managers.length === 0 ? Math.round(rawWindow * 0.2) : rawWindow;
+  };
+  const pathBudget = (provider: CompiledNode) => {
+    const controls = liveNodes.filter((node) => {
+      if (node.type !== "token-budget" && node.type !== "agent-harness") return false;
+      if (node.config.tokenBudget <= 0) return false;
+      if (reaches(node.id, provider.id)) return true;
+      return liveNodes.some(
+        (agent) =>
+          (agent.type === "agent-harness" || agent.type === "agent-orchestrator" || agent.type === "specialized-agent") &&
+          reaches(agent.id, node.id) &&
+          reaches(agent.id, provider.id),
+      );
+    });
+    if (controls.length === 0) return { key: "", limit: 0 };
+    const limit = Math.min(...controls.map((node) => node.config.tokenBudget)) * Math.max(1, duration / 10);
+    const key = controls.map((node) => node.id).sort((a, b) => a.localeCompare(b)).join("|");
+    return { key, limit };
+  };
 
   const syncTerminal = (origin: Origin) => {
     origin.completed = origin.completedAmount > CONSERVATION_EPSILON && outstandingAmount(origin) <= CONSERVATION_EPSILON && origin.failedAmount <= CONSERVATION_EPSILON;
@@ -352,43 +441,53 @@ export function runCompiledGraph(
               ];
       for (const part of classes) {
         if (part.amount <= CONSERVATION_EPSILON) continue;
-        causationSeq += 1;
-        const causationId = `run-${causationSeq}`;
-        origins.push({
-          causationId,
-          amount: part.amount,
-          completedAmount: 0,
-          failedAmount: 0,
-          accepted: false,
-          completed: false,
-          failed: false,
-          child: false,
-          parentCausationId: null,
-          sliceId: null,
-          expectedChildren: 0,
-          finishedChildren: 0,
-          failedChildren: 0,
-          maxChildLatency: 0,
-          latencyMs: 0,
-          sawAsync: false,
+        const tenants = tenantShares(workload);
+        let assigned = 0;
+        tenants.forEach((tenant, tenantIndex) => {
+          const amount = tenantIndex === tenants.length - 1 ? part.amount - assigned : part.amount * tenant.share;
+          assigned += amount;
+          if (amount <= CONSERVATION_EPSILON) return;
+          causationSeq += 1;
+          const causationId = `run-${causationSeq}`;
+          origins.push({
+            causationId,
+            amount,
+            completedAmount: 0,
+            failedAmount: 0,
+            accepted: false,
+            completed: false,
+            failed: false,
+            child: false,
+            parentCausationId: null,
+            sliceId: null,
+            expectedChildren: 0,
+            finishedChildren: 0,
+            failedChildren: 0,
+            maxChildLatency: 0,
+            latencyMs: 0,
+            sawAsync: false,
+            tenantId: tenant.tenantId,
+            lightTenant: tenant.light,
+          });
+          tickIngress += amount;
+          enqueue(ingressId, {
+            causationId,
+            parentCausationId: null,
+            child: false,
+            attempt: 0,
+            trafficClass: part.trafficClass,
+            tenantId: tenant.tenantId,
+            amount,
+            serviceMs: 0,
+            queueWaitMs: 0,
+            ingressTick: tick,
+            hops: 0,
+            availableTick: tick,
+            availableMicrostep: 0,
+            sawAsync: false,
+          });
+          parcelsTick += 1;
         });
-        tickIngress += part.amount;
-        enqueue(ingressId, {
-          causationId,
-          parentCausationId: null,
-          child: false,
-          attempt: 0,
-          trafficClass: part.trafficClass,
-          amount: part.amount,
-          serviceMs: 0,
-          queueWaitMs: 0,
-          ingressTick: tick,
-          hops: 0,
-          availableTick: tick,
-          availableMicrostep: 0,
-          sawAsync: false,
-        });
-        parcelsTick += 1;
       }
     }
 
@@ -402,7 +501,12 @@ export function runCompiledGraph(
       }
 
       const servedByNode = new Map<string, Cohort[]>();
-      const departedByNode = new Map<string, number>();
+      const removedByNode = new Map<string, Map<string, number>>();
+      const noteRemoval = (nodeId: string, causationId: string, amount: number) => {
+        const removed = removedByNode.get(nodeId) ?? new Map<string, number>();
+        removed.set(causationId, (removed.get(causationId) ?? 0) + amount);
+        removedByNode.set(nodeId, removed);
+      };
 
       const sharedDemand = new Map<string, Array<{ queueId: string; demand: number }>>();
       for (const queue of graph.nodes.filter((node) => node.mode === "compete")) {
@@ -451,16 +555,16 @@ export function runCompiledGraph(
           }
           const take = Math.min(offered, grantedTotal);
           if (offered > 0 && take > 0) {
-            let left = take;
-            for (const cohort of snapshot) {
-              if (left <= CONSERVATION_EPSILON) break;
-              const share = Math.min(cohort.amount, (cohort.amount / offered) * take);
+            const shares = allocateService(snapshot, take, node);
+            snapshot.forEach((cohort, index) => {
+              const share = shares[index] ?? 0;
+              if (share <= CONSERVATION_EPSILON) return;
               const moved = cloneCohort(cohort, share);
               moved.queueWaitMs += (offered / Math.max(0.001, nodeCapacityPerSec(node, now, fault, 0))) * 1000;
               moved.serviceMs += node.config.processingMs;
+              noteRemoval(node.id, cohort.causationId, share);
               served.push(moved);
-              left -= share;
-            }
+            });
           }
           servedByNode.set(node.id, served);
           continue;
@@ -497,7 +601,7 @@ export function runCompiledGraph(
             rejected += drop;
             markFailure(cohort);
             stat.errors += drop;
-            departedByNode.set(node.id, (departedByNode.get(node.id) ?? 0) + drop);
+            noteRemoval(node.id, cohort.causationId, drop);
             if (drop < cohort.amount) kept.push(cloneCohort(cohort, cohort.amount - drop));
           }
           admissible = kept;
@@ -507,10 +611,12 @@ export function runCompiledGraph(
         remaining.set(node.id, Math.max(0, capacity - serveAmount));
         const served: Cohort[] = [];
         if (admissibleAmount > 0 && serveAmount > 0) {
-          for (const cohort of admissible) {
-            const share = (cohort.amount / admissibleAmount) * serveAmount;
-            if (share <= CONSERVATION_EPSILON) continue;
+          const shares = allocateService(admissible, serveAmount, node);
+          admissible.forEach((cohort, index) => {
+            const share = shares[index] ?? 0;
+            if (share <= CONSERVATION_EPSILON) return;
             const moved = cloneCohort(cohort, share);
+            noteRemoval(node.id, cohort.causationId, share);
             const wait = (admissibleAmount / Math.max(0.001, nodeCapacityPerSec(node, now, fault, downUntil.get(node.id) ?? 0))) * 1000;
             moved.queueWaitMs += wait;
             moved.serviceMs += node.config.processingMs;
@@ -527,11 +633,10 @@ export function runCompiledGraph(
                 }
                 deliver(node, dlqId, failed, tick, microstep);
               });
-              departedByNode.set(node.id, (departedByNode.get(node.id) ?? 0) + moved.amount);
             } else {
               served.push(moved);
             }
-          }
+          });
         }
         stat.processed += serveAmount;
         stat.latencyMs = node.config.processingMs + (admissibleAmount > serveAmount ? node.config.processingMs : 0);
@@ -544,21 +649,20 @@ export function runCompiledGraph(
       // Remove served and failed amounts from live inboxes, keep unserved eligible work.
       for (const node of graph.nodes) {
         const snapshot = snapshots.get(node.id) ?? [];
-        const served = servedByNode.get(node.id) ?? [];
-        const servedAmount = served.reduce((sum, cohort) => sum + cohort.amount, 0);
         const inbox = inboxes.get(node.id) ?? [];
         const rest = inbox.filter(
           (cohort) => !(cohort.availableTick < tick || (cohort.availableTick === tick && cohort.availableMicrostep <= microstep)),
         );
-        let remainingServe = servedAmount + (departedByNode.get(node.id) ?? 0);
+        const removed = removedByNode.get(node.id) ?? new Map<string, number>();
         for (const cohort of snapshot) {
-          if (remainingServe >= cohort.amount - CONSERVATION_EPSILON) {
-            remainingServe -= cohort.amount;
+          const pendingRemoval = removed.get(cohort.causationId) ?? 0;
+          if (pendingRemoval >= cohort.amount - CONSERVATION_EPSILON) {
+            removed.set(cohort.causationId, Math.max(0, pendingRemoval - cohort.amount));
             continue;
           }
-          if (remainingServe > CONSERVATION_EPSILON) {
-            rest.push(cloneCohort(cohort, cohort.amount - remainingServe));
-            remainingServe = 0;
+          if (pendingRemoval > CONSERVATION_EPSILON) {
+            rest.push(cloneCohort(cohort, cohort.amount - pendingRemoval));
+            removed.set(cohort.causationId, 0);
           } else {
             rest.push(cohort);
           }
@@ -704,6 +808,8 @@ export function runCompiledGraph(
               maxChildLatency: 0,
               latencyMs: 0,
               sawAsync: cohort.sawAsync,
+              tenantId: cohort.tenantId,
+              lightTenant: origins.find((item) => item.causationId === cohort.causationId)?.lightTenant ?? false,
             });
             childIngress += cohort.amount;
             deliver(
@@ -737,20 +843,26 @@ export function runCompiledGraph(
         }
         if (track === "agentic" && node.type === "llm-provider") {
           let amount = cohort.amount;
-          if (tokenBudget > 0 && tokensPerExecutedRun > 0) {
-            const affordable = Math.max(0, tokenBudget - tokenConsumption) / tokensPerExecutedRun;
+          const budget = pathBudget(node);
+          const consumed = budgetUsed.get(budget.key) ?? 0;
+          if (budget.limit > 0 && tokensPerExecutedRun > 0) {
+            const affordable = Math.max(0, budget.limit - consumed) / tokensPerExecutedRun;
             if (affordable <= CONSERVATION_EPSILON) {
+              budgetLimited = true;
               markFailure(cohort);
               return;
             }
             if (affordable + CONSERVATION_EPSILON < amount) {
+              budgetLimited = true;
               markFailure(cloneCohort(cohort, amount - affordable));
               amount = affordable;
             }
           }
-          tokenConsumption += amount * tokensPerExecutedRun;
+          const spent = amount * tokensPerExecutedRun;
+          tokenConsumption += spent;
+          if (budget.key) budgetUsed.set(budget.key, consumed + spent);
           const executed = cloneCohort(cohort, amount);
-          if (contextOverflow) {
+          if (usedContext > pathWindow(node)) {
             contextOverflows += amount;
             markFailure(executed);
             return;
@@ -872,6 +984,9 @@ export function runCompiledGraph(
     dataLoss,
     tokenConsumption,
     contextOverflows,
+    budgetLimited,
+    lightIngress: origins.filter((origin) => !origin.child && origin.lightTenant).reduce((sum, origin) => sum + origin.amount, 0),
+    lightCompleted: origins.filter((origin) => !origin.child && origin.lightTenant).reduce((sum, origin) => sum + origin.completedAmount, 0),
     redeliveredWork,
     databaseDemand,
     reads,
