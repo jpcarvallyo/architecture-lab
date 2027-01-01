@@ -33,6 +33,7 @@ import { useLabStore } from "../../store/lab-store";
 import { ConceptHandbook } from "../ConceptHandbook";
 import { LessonShell } from "./LessonShell";
 import { LessonTutorPanel, type TutorTurn } from "./LessonTutorPanel";
+import { SpokenAnswerMic } from "./SpokenAnswerMic";
 
 const EXPLANATION_SAVE_MS = 400;
 const EXPLAIN_MIN = 40;
@@ -578,7 +579,10 @@ function Panel(props: {
     const longEnough = props.progress.explanation.trim().length >= EXPLAIN_MIN;
     return (
       <section className="flex min-w-0 flex-[2.1] flex-col gap-4 rounded-lg border border-border p-4">
-        <label className="text-sm font-medium" htmlFor="lesson-explanation">Your answer</label>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <label className="text-sm font-medium" htmlFor="lesson-explanation">Your answer</label>
+          <SpokenAnswerMic value={props.progress.explanation} onChange={props.onExplanation} />
+        </div>
         <Textarea
           id="lesson-explanation"
           data-testid="lesson-explanation"

@@ -45,6 +45,7 @@ import { LessonShell } from "./LessonShell";
 import { LessonTutorPanel, type TutorTurn } from "./LessonTutorPanel";
 import { PREDICT_MAX_WAIT } from "./WaitChart";
 import { QueueLab } from "./QueueLab";
+import { SpokenAnswerMic } from "./SpokenAnswerMic";
 import { endingReviewSentence, watchDoneCopy } from "./lesson-copy";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 import { startWatchClock } from "./watch-clock";
@@ -625,7 +626,10 @@ function ApplyOrExplain(props: {
     const longEnough = props.progress.explanation.trim().length >= BACKPRESSURE.explain.minimumLength;
     return (
       <section className="flex min-w-0 flex-[2.1] flex-col gap-4">
-        <label className="text-sm font-medium" htmlFor="lesson-explanation">Your explanation</label>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <label className="text-sm font-medium" htmlFor="lesson-explanation">Your explanation</label>
+          <SpokenAnswerMic value={props.progress.explanation} onChange={props.onExplanation} />
+        </div>
         <Textarea
           id="lesson-explanation"
           data-testid="lesson-explanation"
