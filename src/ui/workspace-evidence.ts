@@ -243,6 +243,7 @@ export function freshnessFor(
   scenario?: Scenario | null,
 ): EvidenceFreshness {
   if (!testId) return "current";
+  if (saved && saved.simulation.engineVersion !== ACTIVE_ENGINE_VERSION) return "stale";
   if (keys[testId]) return evidenceFreshness(keys[testId], evidenceIdentity(architecture, testId, seed, scenarioId));
   if (saved && scenario) return freshnessFromSavedResult(saved, scenario, architecture);
   return saved ? "stale" : "current";

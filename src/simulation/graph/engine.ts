@@ -328,7 +328,8 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
   if (input.fault.kind === "primary-failure") {
     const standby = compiled.graph.nodes.find((node) => node.type === "db-standby" && live.has(node.id));
     const failoverSec = standby ? Math.max(1, standby.config.failoverSec || 8) : Number.POSITIVE_INFINITY;
-    const recoveredInWindow = Boolean(standby) && input.fault.atSec + failoverSec <= runtime.durationSec;
+    const standbyThroughput = result.nodes.find((node) => node.nodeId === standby?.id)?.throughput ?? 0;
+    const recoveredInWindow = Boolean(standby) && standbyThroughput > CONSERVATION_EPSILON;
     result.recoverySec = recoveredInWindow ? failoverSec : Number.POSITIVE_INFINITY;
     if (!recoveredInWindow) {
       const observed = failedAmount + completedAmount + pendingAmount;

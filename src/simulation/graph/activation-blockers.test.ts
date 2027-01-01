@@ -78,4 +78,34 @@ describe("activation blockers", () => {
     expect(outcome.result?.recoverySec).toBe(8);
     expect(outcome.result?.availability ?? 0).toBeGreaterThanOrEqual(0.7);
   });
+
+  it("does not report recovery when failover lands on the observation boundary", () => {
+    const architecture = fourWorkers as Architecture;
+    const boundary: Architecture = {
+      ...architecture,
+      nodes: architecture.nodes.map((node) => (
+        node.type === "db-standby" ? { ...node, config: { ...node.config, failoverSec: 16 } } : node
+      )),
+    };
+    const outcome = runFixture("document-processing", boundary, "dp-primary");
+    expect(outcome.completedOriginal).toBe(420);
+    expect(outcome.pendingOriginal).toBe(1980);
+    expect(outcome.result?.nodes.find((node) => node.type === "db-standby")?.throughput ?? 0).toBe(0);
+    expect(outcome.result?.recoverySec).toBe(Number.POSITIVE_INFINITY);
+    expect(outcome.result?.availability ?? 1).toBeLessThan(0.7);
+  });
+
+  it("does not report recovery when failover falls between the last tick and the window end", () => {
+    const architecture = fourWorkers as Architecture;
+    const unaligned: Architecture = {
+      ...architecture,
+      nodes: architecture.nodes.map((node) => (
+        node.type === "db-standby" ? { ...node, config: { ...node.config, failoverSec: 15.6 } } : node
+      )),
+    };
+    const outcome = runFixture("document-processing", unaligned, "dp-primary");
+    expect(outcome.result?.nodes.find((node) => node.type === "db-standby")?.throughput ?? 0).toBe(0);
+    expect(outcome.result?.recoverySec).toBe(Number.POSITIVE_INFINITY);
+    expect(outcome.result?.availability ?? 1).toBeLessThan(0.7);
+  });
 });
