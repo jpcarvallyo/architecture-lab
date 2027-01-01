@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { conceptPagesOpen } from "../concepts/access";
 import { CONCEPTS, TRACK_LABEL, conceptById, type ConceptTrack } from "../concepts/library";
 import { CONCEPT_ROUTE_EVENT, conceptHasLesson, conceptPath, parseConceptPath, writePath, type ConceptRoute } from "../concepts/routes";
 import { BACKPRESSURE } from "../learning/backpressure-lesson";
+import { questionFor } from "../learning/concept-questions";
+import { loadAllProgress } from "../learning/learning-db";
+import { dueConcepts, libraryStatus } from "../learning/library";
+import type { LessonProgress } from "../learning/progress";
 import { useLabStore } from "../store/lab-store";
 import { BackpressureLesson } from "./lesson/BackpressureLesson";
 import { ConceptLesson } from "./lesson/ConceptLesson";
 import { ConceptHandbook } from "./ConceptHandbook";
-
-const TRACKS: ConceptTrack[] = ["distributed", "agentic", "frontend"];
+import { ConceptReview } from "./ConceptReview";
 
 function currentRoute(): ConceptRoute {
   if (typeof window === "undefined") return { kind: "library" };
@@ -22,7 +25,8 @@ export function ConceptsView() {
   const interviewLocked = useLabStore((state) => state.interviewLocked);
   const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
   const [route, setRoute] = useState<ConceptRoute>(currentRoute);
-  const [track, setTrack] = useState<ConceptTrack | "all">("all");
+  const [progressById, setProgressById] = useState<Record<string, LessonProgress>>({});
+  const today = new Date();
   const open = conceptPagesOpen(interviewLocked, reviewUnlocked);
   const selectedId = route.kind === "concept" ? route.id : null;
   const selected = selectedId ? conceptById(selectedId) : undefined;
@@ -31,10 +35,13 @@ export function ConceptsView() {
   if (lessonOpen && !lessonHeld) setLessonHeld(true);
   if (!lessonOpen && selectedId !== BACKPRESSURE.conceptId && lessonHeld) setLessonHeld(false);
   const drillOpen = open && Boolean(selectedId && selectedId !== BACKPRESSURE.conceptId && conceptHasLesson(selectedId));
-  const visible = useMemo(
-    () => CONCEPTS.filter((concept) => track === "all" || concept.track === track),
-    [track],
-  );
+  const dueIds = dueConcepts(progressById, today);
+
+  const refreshLibrary = () => {
+    void loadAllProgress().then((rows) => {
+      setProgressById(Object.fromEntries(rows.map((row) => [row.conceptId, row])));
+    });
+  };
 
   useEffect(() => {
     const sync = () => setRoute(currentRoute());
@@ -45,6 +52,11 @@ export function ConceptsView() {
       window.removeEventListener(CONCEPT_ROUTE_EVENT, sync);
     };
   }, []);
+
+  useEffect(() => {
+    if (route.kind !== "library" || !open) return;
+    refreshLibrary();
+  }, [open, route.kind]);
 
   const go = (next: Exclude<ConceptRoute, { kind: "none" }>, mode: "push" | "replace" = "push") => {
     writePath(conceptPath(next), mode);
@@ -107,71 +119,81 @@ export function ConceptsView() {
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-6" data-testid="concept-library">
-      <Button variant="ghost" onClick={() => setView("dashboard")}>Dashboard</Button>
-      <h1 className="mt-2 text-2xl font-semibold">Concept library</h1>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-        An engineering handbook for distributed systems, agentic AI, and frontend architecture. Open a concept for the mechanism, the trade-offs, and a diagram of how it behaves.
-      </p>
-      {CONCEPTS.length === 0 ? (
-        <p className="mt-6 text-sm text-muted-foreground" data-testid="concept-library-empty">No concepts are available.</p>
+    <main className="mx-auto flex max-w-[1296px] flex-col gap-10 px-4 py-10 sm:px-[clamp(16px,5vw,72px)]" data-testid="concept-library">
+      <Button variant="ghost" className="self-start" onClick={() => setView("dashboard")}>Dashboard</Button>
+      {dueIds.length > 0 ? (
+        <ConceptReview dueIds={dueIds} onChanged={refreshLibrary} />
       ) : (
-        <>
-          <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Concept tracks">
-            <TrackFilter current={track} value="all" onChange={setTrack} label="All tracks" />
-            {TRACKS.map((item) => (
-              <TrackFilter key={item} current={track} value={item} onChange={setTrack} label={TRACK_LABEL[item]} />
-            ))}
+        <h1 className="text-[34px] leading-[1.15] font-semibold tracking-tight">Concepts</h1>
+      )}
+      {CONCEPTS.length === 0 ? (
+        <p className="text-sm text-muted-foreground" data-testid="concept-library-empty">No concepts are available.</p>
+      ) : (
+        <div className="flex flex-col gap-9 min-[800px]:flex-row min-[800px]:items-start min-[800px]:gap-12">
+          <TrackColumn
+            track="distributed"
+            progressById={progressById}
+            today={today}
+            onOpen={(id) => go({ kind: "concept", id, reference: false })}
+          />
+          <div className="flex min-w-0 flex-1 flex-col gap-9">
+            <TrackColumn
+              track="agentic"
+              progressById={progressById}
+              today={today}
+              onOpen={(id) => go({ kind: "concept", id, reference: false })}
+            />
+            <TrackColumn
+              track="frontend"
+              progressById={progressById}
+              today={today}
+              onOpen={(id) => go({ kind: "concept", id, reference: false })}
+            />
           </div>
-          {visible.length === 0 ? (
-            <p className="mt-6 text-sm text-muted-foreground">No concepts in this track.</p>
-          ) : (
-            <ul className="mt-4 divide-y divide-border border-y border-border">
-              {visible.map((concept) => (
-                <li key={concept.id}>
-                  <button
-                    type="button"
-                    data-testid={`concept-open-${concept.id}`}
-                    className="flex w-full flex-col gap-1 px-2 py-3 text-left hover:bg-muted focus-visible:bg-muted"
-                    onClick={() => go({ kind: "concept", id: concept.id, reference: false })}
-                  >
-                    <span className="flex items-baseline justify-between gap-3">
-                      <span className="text-sm font-medium">{concept.title}</span>
-                      <span className="font-mono text-xs text-muted-foreground">{TRACK_LABEL[concept.track]}</span>
-                    </span>
-                    <span className="text-sm leading-5 text-muted-foreground">{concept.summary}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
+        </div>
       )}
     </main>
   );
 }
 
-function TrackFilter({
-  current,
-  value,
-  onChange,
-  label,
+function TrackColumn({
+  track,
+  progressById,
+  today,
+  onOpen,
 }: {
-  current: ConceptTrack | "all";
-  value: ConceptTrack | "all";
-  onChange: (value: ConceptTrack | "all") => void;
-  label: string;
+  track: ConceptTrack;
+  progressById: Record<string, LessonProgress>;
+  today: Date;
+  onOpen: (id: string) => void;
 }) {
-  const selected = current === value;
+  const concepts = CONCEPTS.filter((concept) => concept.track === track);
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={selected}
-      className={`rounded-md border px-2 py-1 text-xs ${selected ? "border-foreground bg-muted" : "border-border"}`}
-      onClick={() => onChange(value)}
-    >
-      {label}
-    </button>
+    <section className="min-w-0 flex-1">
+      <h2 className="border-b border-border pb-2 text-[17px] font-semibold">{TRACK_LABEL[track]}</h2>
+      <ul>
+        {concepts.map((concept) => {
+          const status = libraryStatus(progressById[concept.id], today);
+          return (
+            <li key={concept.id} className="border-b border-border">
+              <button
+                type="button"
+                data-testid={`concept-open-${concept.id}`}
+                className="flex min-h-11 w-full flex-col gap-1 py-3 text-left hover:bg-muted focus-visible:bg-muted"
+                onClick={() => onOpen(concept.id)}
+              >
+                <span className="text-[15px] leading-snug font-medium">{questionFor(concept.id)}</span>
+                <span className="flex justify-between gap-3 text-sm text-muted-foreground">
+                  <span>{concept.title}</span>
+                  <span className={`whitespace-nowrap ${status === "Due today" ? "font-semibold text-foreground" : ""}`} data-testid={`concept-status-${concept.id}`}>
+                    {status}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

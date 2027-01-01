@@ -54,6 +54,19 @@ function snapshot(progress: LessonProgress): LessonProgress {
   };
 }
 
+export async function loadAllProgress(): Promise<LessonProgress[]> {
+  if (memoryOnly) return [...memory.values()].map((value) => normalize(value.conceptId, value));
+  try {
+    await writes;
+    const database = await db();
+    const rows = await database.getAll("progress");
+    return rows.map((value) => normalize(value.conceptId, value));
+  } catch {
+    memoryOnly = true;
+    return [...memory.values()].map((value) => normalize(value.conceptId, value));
+  }
+}
+
 export async function loadProgress(conceptId: string): Promise<LessonProgress> {
   if (memoryOnly) return normalize(conceptId, memory.get(conceptId));
   try {

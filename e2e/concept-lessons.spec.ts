@@ -204,7 +204,6 @@ test("reloading in the middle of each step keeps picks, revealed steps, and text
 
 test("saved backpressure progress still loads after drill fields exist", async ({ page }) => {
   await clearLearning(page);
-  await page.goto("/concepts/backpressure");
   await page.evaluate(async () => {
     const db = await import("/src/learning/learning-db.ts");
     await db.saveProgress({
@@ -220,7 +219,7 @@ test("saved backpressure progress still loads after drill fields exist", async (
       ideaAskedAt: {},
     });
   });
-  await page.reload();
+  await page.goto("/concepts/backpressure");
   await expect(page.getByTestId("lesson-explanation")).toHaveValue("A bigger queue only makes the wait longer.");
   const stored = await page.evaluate(async () => {
     const db = await import("/src/learning/learning-db.ts");
