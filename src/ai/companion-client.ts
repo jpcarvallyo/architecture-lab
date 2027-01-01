@@ -50,11 +50,22 @@ export async function requestLessonReply(input: LessonCompanionRequest): Promise
   return postCompanion(input);
 }
 
+export async function lessonGradeAvailable(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/lesson-grade/status");
+    if (!response.ok) return false;
+    const body = (await response.json()) as { available?: boolean };
+    return Boolean(body.available);
+  } catch {
+    return false;
+  }
+}
+
 export async function requestExplainGrade(
   input: ExplainGradeRequest & { interviewLocked?: boolean },
 ): Promise<ExplainGrade | null> {
   try {
-    const response = await fetch("/api/companion", {
+    const response = await fetch("/api/lesson-grade", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

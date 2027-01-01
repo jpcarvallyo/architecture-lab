@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { modelCompanionAvailable, requestExplainGrade } from "../../ai/companion-client";
+import { lessonGradeAvailable, requestExplainGrade } from "../../ai/companion-client";
 import type { ExplainGrade, ExplainGradeRequest } from "../../learning/explain-grade";
 
 export type ExplainGradeView =
@@ -17,7 +17,7 @@ export function useExplainGrade() {
     epoch.current = id;
     setView({ status: "loading" });
     void (async () => {
-      const available = await modelCompanionAvailable();
+      const available = await lessonGradeAvailable();
       if (id !== epoch.current) return;
       if (!available || request.interviewLocked) {
         setView({ status: "unavailable" });

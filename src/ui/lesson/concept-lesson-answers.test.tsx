@@ -16,10 +16,12 @@ vi.mock("../../learning/learning-db", () => ({
 }));
 
 const modelCompanionAvailable = vi.fn(async () => false);
+const lessonGradeAvailable = vi.fn(async () => false);
 const requestExplainGrade = vi.fn();
 
 vi.mock("../../ai/companion-client", () => ({
   modelCompanionAvailable: () => modelCompanionAvailable(),
+  lessonGradeAvailable: () => lessonGradeAvailable(),
   requestLessonReply: async () => null,
   requestExplainGrade: (input: unknown) => requestExplainGrade(input),
 }));
@@ -39,8 +41,10 @@ describe("concept lesson answer colors", () => {
     saveProgress.mockReset();
     saveProgress.mockResolvedValue(undefined);
     modelCompanionAvailable.mockReset();
+    lessonGradeAvailable.mockReset();
     requestExplainGrade.mockReset();
     modelCompanionAvailable.mockResolvedValue(false);
+    lessonGradeAvailable.mockResolvedValue(false);
     requestExplainGrade.mockResolvedValue(null);
     useLabStore.setState({ interviewLocked: false, reviewUnlocked: false, modelOptIn: false });
   });
@@ -115,8 +119,10 @@ describe("concept lesson explain grading", () => {
     saveProgress.mockReset();
     saveProgress.mockResolvedValue(undefined);
     modelCompanionAvailable.mockReset();
+    lessonGradeAvailable.mockReset();
     requestExplainGrade.mockReset();
     modelCompanionAvailable.mockResolvedValue(false);
+    lessonGradeAvailable.mockResolvedValue(false);
     requestExplainGrade.mockResolvedValue(null);
     useLabStore.setState({ interviewLocked: false, reviewUnlocked: false, modelOptIn: false });
   });
@@ -142,7 +148,7 @@ describe("concept lesson explain grading", () => {
 
   it("shows covered and missed ideas beside the self-check", async () => {
     const user = userEvent.setup();
-    modelCompanionAvailable.mockResolvedValue(true);
+    lessonGradeAvailable.mockResolvedValue(true);
     requestExplainGrade.mockResolvedValue({
       covered: [drill.explain.ideas[0]!.id],
       missed: [drill.explain.ideas[1]!.id, drill.explain.ideas[2]!.id],

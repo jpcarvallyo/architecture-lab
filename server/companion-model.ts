@@ -2,10 +2,7 @@ import type { CompanionMessage, CompanionModel } from "./companion-handler.ts";
 
 export type { CompanionMessage, CompanionModel };
 
-export function configuredCompanionModel(): CompanionModel | null {
-  if (process.env.COMPANION_PROVIDER_CALLS !== "authorized") return null;
-  const key = process.env.OPENAI_API_KEY;
-  if (!key) return null;
+function openaiCompanionModel(key: string): CompanionModel {
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
   return {
     id: "openai-compatible",
@@ -24,4 +21,17 @@ export function configuredCompanionModel(): CompanionModel | null {
       return payload.choices?.[0]?.message?.content ?? "";
     },
   };
+}
+
+export function configuredCompanionModel(): CompanionModel | null {
+  if (process.env.COMPANION_PROVIDER_CALLS !== "authorized") return null;
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return null;
+  return openaiCompanionModel(key);
+}
+
+export function configuredLessonGradeModel(): CompanionModel | null {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return null;
+  return openaiCompanionModel(key);
 }

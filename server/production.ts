@@ -29,7 +29,7 @@ function safeFile(url: string): string | null {
 const server = createServer((request, response) => {
   void (async () => {
     const url = request.url ?? "/";
-    if (url.startsWith("/api/companion")) {
+    if (url.startsWith("/api/companion") || url.startsWith("/api/lesson-grade")) {
       await handleCompanionNode(request, response);
       return;
     }
