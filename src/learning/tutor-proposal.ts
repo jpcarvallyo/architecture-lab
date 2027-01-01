@@ -27,3 +27,17 @@ export function previewTutorPatch(current: QueueSettings, patch: Partial<QueueSe
 export function proposalIsLive(proposalGeneration: number, currentGeneration: number): boolean {
   return proposalGeneration === currentGeneration;
 }
+
+/** Apply a show action only in the lesson context that created it. */
+export function proposalMayApply(input: {
+  proposalGeneration: number;
+  currentGeneration: number;
+  step: string;
+  interviewClosed: boolean;
+  referenceOpen: boolean;
+}): boolean {
+  return proposalIsLive(input.proposalGeneration, input.currentGeneration)
+    && input.step === "fix"
+    && !input.interviewClosed
+    && !input.referenceOpen;
+}

@@ -14,6 +14,8 @@ export interface TutorTurn {
   settingsKey: string;
   generation?: number;
   step?: "predict" | "watch" | "fix" | "explain" | "apply";
+  watchDone?: boolean;
+  playhead?: number;
 }
 
 export interface TutorSuggestion {

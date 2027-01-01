@@ -74,7 +74,7 @@ export function ConceptsView() {
   }
 
   if (selected) {
-    return <ConceptHandbook concept={selected} onBack={() => go({ kind: "library" })} onOpen={(id) => go({ kind: "concept", id, reference: false })} />;
+    return <ConceptHandbook key={selected.id} concept={selected} onBack={() => go({ kind: "library" })} onOpen={(id) => go({ kind: "concept", id, reference: false })} />;
   }
 
   return (

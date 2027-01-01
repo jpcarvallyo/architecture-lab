@@ -18,7 +18,7 @@ import {
   type TutorScreen,
 } from "../../learning/lesson-tutor";
 import { discoveryAfterChange } from "../../learning/tutor-discovery";
-import { applyTutorPatch, proposalIsLive } from "../../learning/tutor-proposal";
+import { applyTutorPatch, proposalMayApply } from "../../learning/tutor-proposal";
 import { loadProgress, saveProgress } from "../../learning/learning-db";
 import {
   emptyProgress,
@@ -101,6 +101,8 @@ export function BackpressureLesson({
   const explanationTimer = useRef<number>(0);
   const loadedRef = useRef(false);
   const interviewClosed = interviewLocked && !reviewUnlocked;
+  const [lockRevoked, setLockRevoked] = useState(false);
+  const [referenceRevoked, setReferenceRevoked] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,10 +126,16 @@ export function BackpressureLesson({
   }, []);
 
   if (interviewClosed && tutorOpen) setTutorOpen(false);
-
-  useEffect(() => {
-    if (interviewClosed) requestEpoch.current += 1;
-  }, [interviewClosed]);
+  if (interviewClosed && !lockRevoked) {
+    setLockRevoked(true);
+    setTutorGeneration((generation) => generation + 1);
+  }
+  if (!interviewClosed && lockRevoked) setLockRevoked(false);
+  if (showingReference && !referenceRevoked) {
+    setReferenceRevoked(true);
+    setTutorGeneration((generation) => generation + 1);
+  }
+  if (!showingReference && referenceRevoked) setReferenceRevoked(false);
 
   useEffect(() => () => {
     requestEpoch.current += 1;
@@ -222,7 +230,13 @@ export function BackpressureLesson({
   };
 
   const showTutorSettings = (patch: Partial<QueueSettings>, generation: number) => {
-    if (!proposalIsLive(generation, tutorGeneration)) return;
+    if (!proposalMayApply({
+      proposalGeneration: generation,
+      currentGeneration: tutorGeneration,
+      step,
+      interviewClosed,
+      referenceOpen: showingReference,
+    })) return;
     const next = applyTutorPatch(settings, patch);
     if (!next) return;
     setSettingsPast((past) => [...past, settings]);
@@ -308,6 +322,8 @@ export function BackpressureLesson({
       settingsKey: stampFor(screen),
       generation: tutorGeneration,
       step: screen.step,
+      watchDone: Boolean(screen.watchDone),
+      playhead: screen.playhead,
     }]);
   };
 
@@ -328,7 +344,12 @@ export function BackpressureLesson({
   };
 
   const visibleTutorTurns = tutorTurns.map((turn) => {
-    const answer = historicalAnswer({ step: turn.step ?? step, answer: turn.answer }, tutorScreen);
+    const answer = historicalAnswer({
+      step: turn.step ?? step,
+      answer: turn.answer,
+      watchDone: turn.watchDone,
+      playhead: turn.playhead,
+    }, tutorScreen);
     const hidden = answer !== turn.answer;
     return hidden ? { ...turn, answer, back: undefined, show: undefined } : turn;
   });

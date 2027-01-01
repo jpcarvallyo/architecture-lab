@@ -228,6 +228,71 @@ test("the backpressure Reference view includes the handbook tutor", async ({ pag
   await expect(page.getByRole("log", { name: "Tutor conversation" })).toContainText("A kitchen has four burners.");
 });
 
+test("locking and unlocking the interview does not revive a tutor proposal", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "240" }).click();
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why did this work?" }).click();
+  await page.evaluate(async () => {
+    const lab = await import("/src/store/lab-store.ts");
+    lab.useLabStore.setState({ interviewLocked: true, reviewUnlocked: false, view: "concepts" });
+  });
+  await expect(page.getByTestId("lesson-tutor")).toHaveCount(0);
+  await page.evaluate(async () => {
+    const lab = await import("/src/store/lab-store.ts");
+    lab.useLabStore.setState({ interviewLocked: false, reviewUnlocked: false, view: "concepts" });
+  });
+  await openTutor(page);
+  await expect(page.getByText("Show me it breaking again is stale because the settings changed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show me it breaking again" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "240" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("leaving for Reference and coming back does not revive a tutor proposal", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "240" }).click();
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why did this work?" }).click();
+  await page.getByTestId("lesson-reference").click();
+  await expect(page.getByTestId("concept-page")).toBeVisible();
+  await page.getByRole("button", { name: "Back to the lesson" }).click();
+  if (await page.getByTestId("lesson-tutor").count() === 0) await openTutor(page);
+  await expect(page.getByText("Show me it breaking again is stale because the settings changed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show me it breaking again" })).toHaveCount(0);
+});
+
+test("restarting Watch hides the finished-minute tutor answer", async ({ page }) => {
+  await openLesson(page);
+  await page.getByRole("button", { name: "Keeps climbing" }).click();
+  await page.getByRole("button", { name: "Run it" }).click();
+  await expect(page.getByRole("button", { name: "Now fix it" })).toBeVisible({ timeout: 10_000 });
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why does it keep climbing?" }).click();
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).toContainText("16,800");
+  await page.getByRole("button", { name: "Predict" }).click();
+  await page.getByRole("button", { name: "Watch" }).click();
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).not.toContainText("16,800");
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).not.toContainText("2 min 20 s");
+  await expect(page.getByRole("log", { name: "Tutor conversation" })).toContainText("hidden");
+});
+
+test("burst retries with no extra completed work say fresh arrivals are 60/s", async ({ page }) => {
+  await openLesson(page);
+  await reachFix(page);
+  await page.getByRole("button", { name: "Fewer workers" }).click();
+  await page.getByRole("button", { name: "Fewer workers" }).click();
+  await page.getByRole("button", { name: "120" }).click();
+  await page.getByRole("button", { name: "10 s burst, then 60/s" }).click();
+  await page.getByRole("checkbox", { name: /Refused jobs try again/ }).click();
+  await openTutor(page);
+  await page.getByRole("button", { name: "Why do retries add attempts?" }).click();
+  const log = page.getByRole("log", { name: "Tutor conversation" });
+  await expect(log).toContainText("60/s");
+  await expect(log).not.toContainText("400/s");
+});
+
 test("the tutor works by keyboard and stays on a 390px screen without sideways scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openLesson(page);

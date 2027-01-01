@@ -255,7 +255,7 @@ function retryAnswer(settings: QueueSettings): TutorAnswer {
     return {
       text: extra > 1
         ? `A refused job comes back later, on top of new arrivals. With retries off this minute finishes ${count(doneOff)} jobs and turns away ${count(refusedOff)} attempts. With retries on it finishes ${count(doneOn)} and turns away ${count(refusedOn)} attempts. Retries can complete previously refused work and also amplify refusals. At the end, about ${count(on.attempts[SECONDS]!)} attempts arrive each second while ${fresh} stay near ${settings.traffic === "burst" ? QUIET_ARRIVALS : ARRIVALS}.`
-        : `A refused job comes back a second later, on top of the new ones. Fresh arrivals stay about ${ARRIVALS}/s. At the end of the minute about ${count(on.attempts[SECONDS]!)} attempts arrive and ${count(on.refused[SECONDS]!)} are refused. Those ${count(on.refused[SECONDS]!)} refused attempts are not ${count(on.refused[SECONDS]!)} distinct jobs permanently lost. Completed work this minute is ${count(doneOn)} jobs; with retries off it is ${count(doneOff)}.`,
+        : `A refused job comes back a second later, on top of the new ones. Fresh arrivals stay about ${settings.traffic === "burst" ? QUIET_ARRIVALS : ARRIVALS}/s. At the end of the minute about ${count(on.attempts[SECONDS]!)} attempts arrive and ${count(on.refused[SECONDS]!)} are refused. Those ${count(on.refused[SECONDS]!)} refused attempts are not ${count(on.refused[SECONDS]!)} distinct jobs permanently lost. Completed work this minute is ${count(doneOn)} jobs; with retries off it is ${count(doneOff)}.`,
     };
   }
   if (settings.retry) return { text: "Nothing is being refused right now, so there is nothing to retry. Retries only matter once the queue turns jobs away." };
@@ -296,11 +296,23 @@ function stepHidesResults(screen: TutorScreen): boolean {
   return false;
 }
 
+const HIDDEN_HISTORY = "That earlier answer is hidden because this step does not show that result.";
+
 /** Hide an earlier answer when the current step is not allowed to show that result. */
-export function historicalAnswer(turn: { step: LessonStep; answer: string }, screen: TutorScreen): string {
+export function historicalAnswer(
+  turn: { step: LessonStep; answer: string; watchDone?: boolean; playhead?: number },
+  screen: TutorScreen,
+): string {
+  if (screen.step === "watch" && turn.step === "watch" && !screen.watchDone) {
+    if (turn.watchDone) return HIDDEN_HISTORY;
+    const current = Math.floor(screen.playhead ?? 0);
+    const disclosed = Math.floor(turn.playhead ?? 0);
+    if (disclosed > current) return HIDDEN_HISTORY;
+    return turn.answer;
+  }
   if (!stepHidesResults(screen)) return turn.answer;
   if (turn.step === screen.step) return turn.answer;
-  return "That earlier answer is hidden because this step does not show that result.";
+  return HIDDEN_HISTORY;
 }
 
 export function answerFor(id: TutorQuestionId, screen: TutorScreen): TutorAnswer {

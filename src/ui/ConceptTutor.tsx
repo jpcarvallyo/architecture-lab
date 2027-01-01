@@ -6,6 +6,7 @@ import {
   conceptAnswerFor,
   matchConceptQuestion,
 } from "../learning/concept-tutor";
+import { handbookCallbackIsCurrent } from "../learning/handbook-request";
 import { MODEL_MISS, OFFLINE_MISS, lessonModelReply } from "../learning/lesson-tutor";
 import { useLabStore } from "../store/lab-store";
 import { LessonTutorPanel, type TutorTurn } from "./lesson/LessonTutorPanel";
@@ -25,10 +26,24 @@ export function useConceptTutor(concept: Concept, builtInOnly = false) {
   const seq = useRef(0);
   const wasOpen = useRef(false);
   const requestEpoch = useRef(0);
+  const conceptIdRef = useRef(concept.id);
+  const [ownerConceptId, setOwnerConceptId] = useState(concept.id);
+
+  useEffect(() => {
+    conceptIdRef.current = concept.id;
+    requestEpoch.current += 1;
+  }, [concept.id]);
 
   useEffect(() => {
     void modelCompanionAvailable().then(setModelAvailable);
   }, []);
+
+  if (ownerConceptId !== concept.id) {
+    setOwnerConceptId(concept.id);
+    setTurns([]);
+    setThinking(false);
+    setDraft("");
+  }
 
   if (interviewClosed && open) setOpen(false);
 
@@ -87,7 +102,9 @@ export function useConceptTutor(concept: Concept, builtInOnly = false) {
       setDraft("");
       return;
     }
-    const epoch = requestEpoch.current;
+    const epoch = requestEpoch.current + 1;
+    requestEpoch.current = epoch;
+    const requestConceptId = concept.id;
     setThinking(true);
     const history = turns.flatMap((turn) => [
       { role: "user" as const, text: turn.question },
@@ -112,10 +129,12 @@ export function useConceptTutor(concept: Concept, builtInOnly = false) {
         interviewLocked: false,
       },
     }).then((reply) => {
-      if (epoch !== requestEpoch.current) {
-        setThinking(false);
-        return;
-      }
+      if (!handbookCallbackIsCurrent({
+        requestId: epoch,
+        activeRequestId: requestEpoch.current,
+        requestConceptId,
+        currentConceptId: conceptIdRef.current,
+      })) return;
       const latest = useLabStore.getState();
       if (latest.interviewLocked && !latest.reviewUnlocked) {
         setThinking(false);
@@ -140,10 +159,12 @@ export function useConceptTutor(concept: Concept, builtInOnly = false) {
       setDraft("");
       setThinking(false);
     }).catch(() => {
-      if (epoch !== requestEpoch.current) {
-        setThinking(false);
-        return;
-      }
+      if (!handbookCallbackIsCurrent({
+        requestId: epoch,
+        activeRequestId: requestEpoch.current,
+        requestConceptId,
+        currentConceptId: conceptIdRef.current,
+      })) return;
       push(question, MODEL_MISS);
       setThinking(false);
     });

@@ -15,7 +15,8 @@ import {
   type LessonStep,
   type TutorScreen,
 } from "./lesson-tutor";
-import { applyTutorPatch, previewTutorPatch } from "./tutor-proposal";
+import { applyTutorPatch, previewTutorPatch, proposalMayApply } from "./tutor-proposal";
+import { handbookCallbackIsCurrent } from "./handbook-request";
 import { discoveryAfterChange } from "./tutor-discovery";
 
 const fix = (settings: Partial<QueueSettings> = {}): TutorScreen => ({ step: "fix", settings: { ...START, ...settings } });
@@ -219,6 +220,52 @@ describe("lesson tutor", () => {
     expect(answerFor("why", fix({ traffic: "burst", limit: 240 })).text).toContain("60/s");
   });
 
+  it("says burst retries leave fresh arrivals at 60/s when completed work does not rise", () => {
+    const settings = { ...START, workers: 1, limit: 120, traffic: "burst" as const, retry: true };
+    const on = runQueue(settings);
+    const off = runQueue({ ...settings, retry: false });
+    expect(Math.round(completedWork(on))).toBe(Math.round(completedWork(off)));
+    expect(Math.round(off.attempts[60]!)).toBe(60);
+    const text = answerFor("retry", fix(settings)).text;
+    expect(text).toContain("60/s");
+    expect(text).not.toContain("400/s");
+    expect(text).toContain(Math.round(on.attempts[60]!).toLocaleString("en-US"));
+  });
+
+  it("keeps the steady retry fresh-arrival rate at 400/s", () => {
+    const text = answerFor("retry", fix({ limit: 240, retry: true })).text;
+    expect(text).toContain("400/s");
+    expect(text).not.toContain("60/s");
+  });
+
+  it("hides a finished Watch answer after the playhead restarts", () => {
+    const finished = answerFor("climb", { step: "watch", settings: START, watchDone: true }).text;
+    expect(finished).toContain("16,800");
+    const hidden = historicalAnswer(
+      { step: "watch", answer: finished, watchDone: true, playhead: 60 },
+      { step: "watch", settings: START, watchDone: false, playhead: 0 },
+    );
+    expect(hidden).not.toContain("16,800");
+    expect(hidden).not.toContain("2 min 20 s");
+  });
+
+  it("keeps a finished Watch answer while that finished minute is still on screen", () => {
+    const finished = answerFor("climb", { step: "watch", settings: START, watchDone: true }).text;
+    expect(historicalAnswer(
+      { step: "watch", answer: finished, watchDone: true, playhead: 60 },
+      { step: "watch", settings: START, watchDone: true, playhead: 60 },
+    )).toBe(finished);
+  });
+
+  it("hides a later partial Watch answer after the playhead restarts", () => {
+    const partial = answerFor("climb", { step: "watch", settings: START, watchDone: false, playhead: 20 }).text;
+    expect(partial).toContain("20 s");
+    expect(historicalAnswer(
+      { step: "watch", answer: partial, watchDone: false, playhead: 20 },
+      { step: "watch", settings: START, watchDone: false, playhead: 0 },
+    )).not.toContain("20 s");
+  });
+
   it("calculates a Try proposal from the exact proposed settings", () => {
     const answer = answerFor("retry", fix({ limit: null }));
     expect(answer.show?.settings).toEqual({ retry: true, limit: null });
@@ -270,6 +317,42 @@ describe("tutor proposals and discovery", () => {
       source: "learner",
     });
     expect(trivial.award).toBeNull();
+  });
+
+  it("refuses to apply a proposal after a lock, a step change, or a reference exit", () => {
+    const live = {
+      proposalGeneration: 4,
+      currentGeneration: 4,
+      step: "fix" as const,
+      interviewClosed: false,
+      referenceOpen: false,
+    };
+    expect(proposalMayApply(live)).toBe(true);
+    expect(proposalMayApply({ ...live, interviewClosed: true })).toBe(false);
+    expect(proposalMayApply({ ...live, step: "watch" })).toBe(false);
+    expect(proposalMayApply({ ...live, referenceOpen: true })).toBe(false);
+    expect(proposalMayApply({ ...live, currentGeneration: 5 })).toBe(false);
+  });
+
+  it("ignores a handbook callback from an older request or another concept", () => {
+    expect(handbookCallbackIsCurrent({
+      requestId: 2,
+      activeRequestId: 2,
+      requestConceptId: "isolation",
+      currentConceptId: "isolation",
+    })).toBe(true);
+    expect(handbookCallbackIsCurrent({
+      requestId: 1,
+      activeRequestId: 2,
+      requestConceptId: "isolation",
+      currentConceptId: "isolation",
+    })).toBe(false);
+    expect(handbookCallbackIsCurrent({
+      requestId: 2,
+      activeRequestId: 2,
+      requestConceptId: "isolation",
+      currentConceptId: "caching",
+    })).toBe(false);
   });
 
   it("keeps a discovery the learner earned before the tutor demonstration", () => {
