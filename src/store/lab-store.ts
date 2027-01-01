@@ -17,9 +17,10 @@ import {
   simulationEvidenceReply,
 } from "../ai/policy";
 import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
+import { ACTIVE_ENGINE_VERSION } from "../grading/active-engine";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
 import { evaluateScenarioTest, type TestOutcome } from "../grading/evaluate";
-import { evidenceIdentity, mergePublicRun, restoreActiveResultId } from "../ui/workspace-evidence";
+import { evidenceIdentity, freshnessFor, mergePublicRun, restoreActiveResultId } from "../ui/workspace-evidence";
 import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
 import { parseConceptPath } from "../concepts/routes";
@@ -601,9 +602,18 @@ export const useLabStore = create<LabState>((set, get) => ({
   submit: async () => {
     const scenario = scenarioOf(get().scenarioId);
     if (!scenario) return;
+    const architecture = get().architecture;
+    const seed = get().seed;
+    const evidenceKeys = { ...get().evidenceKeys };
     const publicResults = scenario.publicTests.map((test) => {
-      const existing = get().results.find((result) => result.testId === test.id);
-      return existing ?? evaluateScenarioTest(scenario, get().architecture, test, get().seed);
+      const existing = get().results.find((result) => result.testId === test.id && result.visibility === "public");
+      const current = existing
+        && existing.simulation.engineVersion === ACTIVE_ENGINE_VERSION
+        && freshnessFor(test.id, evidenceKeys, architecture, seed, scenario.id, existing, scenario) === "current";
+      if (current && existing) return existing;
+      const fresh = evaluateScenarioTest(scenario, architecture, test, seed);
+      evidenceKeys[test.id] = evidenceIdentity(architecture, test.id, seed, scenario.id);
+      return fresh;
     });
     const report = gradeAttempt({
       scenario,
@@ -619,6 +629,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     set({
       report,
       results: [...publicResults, ...report.hiddenResults],
+      evidenceKeys,
       view: "report",
       reviewUnlocked: true,
       interviewLocked: false,

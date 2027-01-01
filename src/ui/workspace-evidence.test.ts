@@ -19,6 +19,7 @@ import {
   describeOutcome,
   evidenceFreshness,
   evidenceIdentity,
+  freshnessFor,
   freshnessFromSavedResult,
   mergePublicRun,
   progressStep,
@@ -85,6 +86,23 @@ describe("evidence identity", () => {
     expect(evidenceFreshness(key, key)).toBe("current");
     expect(freshnessFromSavedResult({ ...saved, simulation: { ...saved.simulation, architectureRevision: 99 } }, scenario, architecture)).toBe("current");
     expect(freshnessFromSavedResult(saved, scenario, fixture("document-processing-4-workers"))).toBe("stale");
+  });
+
+  it("does not treat missing or foreign engine identity as current evidence", () => {
+    const architecture = fixture("document-processing-2-workers");
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const saved = publicOutcome("document-processing", architecture, "dp-peak").outcome;
+    const { engineVersion: _engineVersion, ...unstamped } = saved.simulation;
+    expect(saved.simulation.engineVersion).toBe("coordinate-timestep-v1");
+    expect(evidenceIdentity(architecture, "dp-peak", 42, scenario.id)).toContain("coordinate-timestep-v1");
+    expect(evidenceIdentity(architecture, "dp-peak", 42, scenario.id)).not.toContain("graph-timestep-v3");
+    expect(freshnessFromSavedResult({ ...saved, simulation: unstamped }, scenario, architecture)).toBe("stale");
+    expect(freshnessFromSavedResult({
+      ...saved,
+      simulation: { ...saved.simulation, engineVersion: "graph-timestep-v3" },
+    }, scenario, architecture)).toBe("stale");
+    expect(freshnessFor("dp-peak", {}, architecture, 42, scenario.id, { ...saved, simulation: unstamped }, scenario)).toBe("stale");
   });
 
   it("changes when two selector stores swap order, and the engine outcome changes with that order", () => {

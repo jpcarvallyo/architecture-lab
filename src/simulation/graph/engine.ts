@@ -204,6 +204,22 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
   } satisfies GraphSimulationOutcome;
   if (!compiled.graph) return empty;
 
+  if (input.track === "frontend") {
+    const live = reachableNodeIds(compiled.graph);
+    const hasApp = compiled.graph.nodes.some((node) => node.type === "react-app" && live.has(node.id));
+    if (!hasApp) {
+      return {
+        ...empty,
+        diagnostics: [{
+          code: "NO_FRONTEND_APP",
+          message: "A frontend run has no reachable React application, so render metrics are unavailable.",
+          nodeId: null,
+          edgeId: null,
+        }],
+      };
+    }
+  }
+
   const runtime = runCompiledGraph(compiled.graph, input.workload, input.fault, input.seed, input.track);
   if (runtime.diagnostics.length > 0) {
     return { ...empty, diagnostics: runtime.diagnostics, conservation: runtime.conservation, grants: runtime.grants };
@@ -268,6 +284,7 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
 
   const result: SimulationResult = {
     id: createId("sim"),
+    engineVersion: ENGINE_VERSION,
     seed: input.seed,
     architectureRevision: input.architecture.revision,
     durationSec: runtime.durationSec,
@@ -310,7 +327,13 @@ export function runGraphSimulation(input: SimulationInput): GraphSimulationOutco
 
   if (input.fault.kind === "primary-failure") {
     const standby = compiled.graph.nodes.find((node) => node.type === "db-standby" && live.has(node.id));
-    result.recoverySec = standby ? Math.max(1, standby.config.failoverSec || 8) : runtime.durationSec;
+    const failoverSec = standby ? Math.max(1, standby.config.failoverSec || 8) : Number.POSITIVE_INFINITY;
+    const recoveredInWindow = Boolean(standby) && input.fault.atSec + failoverSec <= runtime.durationSec;
+    result.recoverySec = recoveredInWindow ? failoverSec : Number.POSITIVE_INFINITY;
+    if (!recoveredInWindow) {
+      const observed = failedAmount + completedAmount + pendingAmount;
+      result.availability = Number((observed > 0 ? completedAmount / observed : 0).toFixed(4));
+    }
   }
 
   if (isWorkflowFault(input.fault.kind) && protections) {

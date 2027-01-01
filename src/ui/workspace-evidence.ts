@@ -1,4 +1,5 @@
 import type { Architecture } from "../domain/types";
+import { ACTIVE_ENGINE_VERSION } from "../grading/active-engine";
 import { evaluateScenarioTest, type CheckOutcome, type TestOutcome } from "../grading/evaluate";
 import type { Scenario, ScenarioTest } from "../scenarios/types";
 import { formatCheckBrief, formatCheckSummary, formatP95 } from "./check-format";
@@ -53,7 +54,7 @@ export function evidenceIdentity(architecture: Architecture, testId: string, see
     boundary: edge.boundary,
   }));
   const groups = architecture.groups.map((group) => ({ id: group.id, label: group.label, nodeIds: [...group.nodeIds] }));
-  return stable({ scenarioId, testId, seed, nodes, edges, groups });
+  return stable({ engineVersion: ACTIVE_ENGINE_VERSION, scenarioId, testId, seed, nodes, edges, groups });
 }
 
 export function evidenceFreshness(storedKey: string | undefined, currentKey: string): EvidenceFreshness {
@@ -82,6 +83,7 @@ export function freshnessFromSavedResult(
   scenario: Scenario,
   architecture: Architecture,
 ): EvidenceFreshness {
+  if (saved.simulation.engineVersion !== ACTIVE_ENGINE_VERSION) return "stale";
   const test = [...scenario.publicTests, ...scenario.hiddenTests].find((item) => item.id === saved.testId);
   if (!test) return "stale";
   const replay = evaluateScenarioTest(scenario, architecture, test, saved.simulation.seed);

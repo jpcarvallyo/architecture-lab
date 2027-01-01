@@ -17,7 +17,8 @@ export type DiagnosticCode =
   | "UNSUPPORTED_COMPONENT"
   | "ORPHAN_EDGE"
   | "WRITE_TO_REPLICA"
-  | "UNMODELED_AGENT_PATH";
+  | "UNMODELED_AGENT_PATH"
+  | "NO_FRONTEND_APP";
 
 export type RouteMode =
   | "ingress"

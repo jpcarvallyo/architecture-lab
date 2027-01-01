@@ -380,7 +380,7 @@ export function runCompiledGraph(
       next.sawAsync = true;
       next.availableTick = tick + 1;
       next.availableMicrostep = 0;
-    } else if (microstep + 1 < graph.nodeCount) {
+    } else if (microstep + 1 < MAX_HOPS) {
       next.availableTick = tick;
       next.availableMicrostep = microstep + 1;
     } else {
@@ -509,7 +509,11 @@ export function runCompiledGraph(
       }
     }
 
-    for (let microstep = 0; microstep < graph.nodeCount; microstep += 1) {
+    for (let microstep = 0; microstep < MAX_HOPS; microstep += 1) {
+      const waiting = graph.nodes.some((node) => (inboxes.get(node.id) ?? []).some(
+        (cohort) => cohort.availableTick < tick || (cohort.availableTick === tick && cohort.availableMicrostep >= microstep),
+      ));
+      if (!waiting) break;
       const snapshots = new Map<string, Cohort[]>();
       for (const node of graph.nodes) {
         const eligible = (inboxes.get(node.id) ?? []).filter(
@@ -942,6 +946,14 @@ export function runCompiledGraph(
         }
         markFailure(cohort);
       }
+
+      const laterArrival = graph.nodes.some((node) => (inboxes.get(node.id) ?? []).some(
+        (cohort) => cohort.availableTick === tick && cohort.availableMicrostep > microstep,
+      ));
+      const canServe = graph.nodes.some((node) => (remaining.get(node.id) ?? 0) > CONSERVATION_EPSILON && (inboxes.get(node.id) ?? []).some(
+        (cohort) => cohort.availableTick < tick || (cohort.availableTick === tick && cohort.availableMicrostep <= microstep + 1),
+      ));
+      if (!laterArrival && !canServe) break;
     }
 
     if (parcelsTick > MAX_PARCELS_PER_TICK || parcelsRun > MAX_PARCELS_PER_RUN) {

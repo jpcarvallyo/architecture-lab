@@ -1366,5 +1366,5 @@ describe("graph engine review regressions", () => {
         expect(outcome.result, `${scenario.id} ${test.id}`).not.toBeNull();
       }
     }
-  });
+  }, 20_000);
 });

@@ -89,6 +89,7 @@ export interface RequirementResult {
 
 export interface SimulationResult {
   id: string;
+  engineVersion?: string;
   seed: number;
   architectureRevision: number;
   durationSec: number;
