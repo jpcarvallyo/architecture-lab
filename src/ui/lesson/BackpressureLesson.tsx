@@ -41,8 +41,10 @@ import {
 } from "../../learning/queue-model";
 import { useLabStore } from "../../store/lab-store";
 import { ConceptHandbook } from "../ConceptHandbook";
+import { ExplainGradePanel } from "./ExplainGradePanel";
 import { LessonShell } from "./LessonShell";
 import { LessonTutorPanel, type TutorTurn } from "./LessonTutorPanel";
+import { useExplainGrade, type ExplainGradeView } from "./useExplainGrade";
 import { PREDICT_MAX_WAIT } from "./WaitChart";
 import { QueueLab } from "./QueueLab";
 import { SpokenAnswerMic } from "./SpokenAnswerMic";
@@ -88,6 +90,7 @@ export function BackpressureLesson({
   const [playhead, setPlayhead] = useState(0);
   const [watchDone, setWatchDone] = useState(false);
   const [checked, setChecked] = useState(false);
+  const explainGrade = useExplainGrade();
   const [picked, setPicked] = useState<number[]>([]);
   const [lockedNotice, setLockedNotice] = useState(false);
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -328,6 +331,17 @@ export function BackpressureLesson({
     }]);
   };
 
+  const checkExplanation = () => {
+    setChecked(true);
+    persist({ ...progressRef.current, ideasChecked: true });
+    explainGrade.start({
+      question: BACKPRESSURE.explain.heading,
+      answer: progressRef.current.explanation,
+      ideas: BACKPRESSURE.ideas.map((idea) => ({ id: idea.id, text: idea.text })),
+      interviewLocked: interviewClosed,
+    });
+  };
+
   const askTutor = (raw: string) => {
     const question = raw.trim();
     if (!question || interviewClosed || tutorThinking) return;
@@ -414,10 +428,7 @@ export function BackpressureLesson({
           onUndoSettings={undoSettings}
           canUndoSettings={settingsPast.length > 0}
           onExplanation={persistExplanation}
-          onCheck={() => {
-            setChecked(true);
-            persist({ ...progressRef.current, ideasChecked: true });
-          }}
+          onCheck={checkExplanation}
           onTick={(id, on) => persist({
             ...progressRef.current,
             tickedIdeas: on ? [...new Set([...progressRef.current.tickedIdeas, id])] : progressRef.current.tickedIdeas.filter((item) => item !== id),
@@ -464,10 +475,8 @@ export function BackpressureLesson({
           picked={picked}
           lockedNotice={lockedNotice}
           onExplanation={persistExplanation}
-          onCheck={() => {
-            setChecked(true);
-            persist({ ...progressRef.current, ideasChecked: true });
-          }}
+          onCheck={checkExplanation}
+          gradeView={explainGrade.view}
           onTick={(id, on) => persist({
             ...progressRef.current,
             tickedIdeas: on ? [...new Set([...progressRef.current.tickedIdeas, id])] : progressRef.current.tickedIdeas.filter((item) => item !== id),
@@ -615,6 +624,7 @@ function ApplyOrExplain(props: {
   lockedNotice: boolean;
   onExplanation: (value: string) => void;
   onCheck: () => void;
+  gradeView: ExplainGradeView;
   onTick: (id: string, on: boolean) => void;
   onPick: (index: number) => void;
   onApply: () => void;
@@ -644,18 +654,24 @@ function ApplyOrExplain(props: {
           </div>
         )}
         {props.checked && (
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-medium">Did you get these across?</legend>
-            {BACKPRESSURE.ideas.map((idea) => (
-              <label key={idea.id} className="flex items-start gap-3 text-sm leading-6">
-                <Checkbox
-                  checked={props.progress.tickedIdeas.includes(idea.id)}
-                  onCheckedChange={(value) => props.onTick(idea.id, value === true)}
-                />
-                <span>{idea.text}</span>
-              </label>
-            ))}
-          </fieldset>
+          <>
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-medium">Did you get these across?</legend>
+              {BACKPRESSURE.ideas.map((idea) => (
+                <label key={idea.id} className="flex items-start gap-3 text-sm leading-6">
+                  <Checkbox
+                    checked={props.progress.tickedIdeas.includes(idea.id)}
+                    onCheckedChange={(value) => props.onTick(idea.id, value === true)}
+                  />
+                  <span>{idea.text}</span>
+                </label>
+              ))}
+            </fieldset>
+            <ExplainGradePanel
+              view={props.gradeView}
+              ideas={BACKPRESSURE.ideas.map((idea) => ({ id: idea.id, text: idea.text }))}
+            />
+          </>
         )}
       </section>
     );

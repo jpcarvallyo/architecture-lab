@@ -31,9 +31,11 @@ import {
 } from "../../learning/progress";
 import { useLabStore } from "../../store/lab-store";
 import { ConceptHandbook } from "../ConceptHandbook";
+import { ExplainGradePanel } from "./ExplainGradePanel";
 import { LessonShell } from "./LessonShell";
 import { LessonTutorPanel, type TutorTurn } from "./LessonTutorPanel";
 import { SpokenAnswerMic } from "./SpokenAnswerMic";
+import { useExplainGrade, type ExplainGradeView } from "./useExplainGrade";
 
 const EXPLANATION_SAVE_MS = 400;
 const EXPLAIN_MIN = 40;
@@ -73,6 +75,7 @@ export function ConceptLesson({
   const [tutorThinking, setTutorThinking] = useState(false);
   const [modelAvailable, setModelAvailable] = useState(false);
   const [liveMessage, setLiveMessage] = useState("");
+  const explainGrade = useExplainGrade();
   const tutorButtonRef = useRef<HTMLButtonElement>(null);
   const tutorSeq = useRef(0);
   const requestEpoch = useRef(0);
@@ -374,7 +377,16 @@ export function ConceptLesson({
               setLiveMessage(choice ? `${choice.works ? "Works." : "Doesn't work."} ${choice.happens}` : "");
             }}
             onExplanation={persistExplanation}
-            onCheck={() => persist({ ...progressRef.current, ideasChecked: true })}
+            onCheck={() => {
+              persist({ ...progressRef.current, ideasChecked: true });
+              explainGrade.start({
+                question: drill.explain.heading,
+                answer: progressRef.current.explanation,
+                ideas: drill.explain.ideas.map((idea) => ({ id: idea.id, text: idea.text })),
+                interviewLocked: interviewClosed,
+              });
+            }}
+            gradeView={explainGrade.view}
             onTick={(id, on) => persist({
               ...progressRef.current,
               tickedIdeas: on ? [...new Set([...progressRef.current.tickedIdeas, id])] : progressRef.current.tickedIdeas.filter((item) => item !== id),
@@ -499,6 +511,7 @@ function Panel(props: {
   onCheck: () => void;
   onTick: (id: string, on: boolean) => void;
   onApply: (index: number) => void;
+  gradeView: ExplainGradeView;
 }) {
   if (props.step === "predict") {
     return (
@@ -596,18 +609,21 @@ function Panel(props: {
           </Button>
         )}
         {props.progress.ideasChecked && (
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-medium">Did you say these?</legend>
-            {props.drill.explain.ideas.map((idea) => (
-              <label key={idea.id} className="flex items-start gap-3 text-sm leading-6">
-                <Checkbox
-                  checked={props.progress.tickedIdeas.includes(idea.id)}
-                  onCheckedChange={(value) => props.onTick(idea.id, value === true)}
-                />
-                <span>{idea.text}</span>
-              </label>
-            ))}
-          </fieldset>
+          <>
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-medium">Did you say these?</legend>
+              {props.drill.explain.ideas.map((idea) => (
+                <label key={idea.id} className="flex items-start gap-3 text-sm leading-6">
+                  <Checkbox
+                    checked={props.progress.tickedIdeas.includes(idea.id)}
+                    onCheckedChange={(value) => props.onTick(idea.id, value === true)}
+                  />
+                  <span>{idea.text}</span>
+                </label>
+              ))}
+            </fieldset>
+            <ExplainGradePanel view={props.gradeView} ideas={props.drill.explain.ideas} />
+          </>
         )}
       </section>
     );

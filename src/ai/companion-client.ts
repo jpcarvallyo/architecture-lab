@@ -1,3 +1,8 @@
+import {
+  parseExplainGrade,
+  type ExplainGrade,
+  type ExplainGradeRequest,
+} from "../learning/explain-grade";
 import type { CompanionContext } from "./policy";
 
 export async function modelCompanionAvailable(): Promise<boolean> {
@@ -43,6 +48,32 @@ export interface LessonCompanionRequest {
 
 export async function requestLessonReply(input: LessonCompanionRequest): Promise<string | null> {
   return postCompanion(input);
+}
+
+export async function requestExplainGrade(
+  input: ExplainGradeRequest & { interviewLocked?: boolean },
+): Promise<ExplainGrade | null> {
+  try {
+    const response = await fetch("/api/companion", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: input.answer,
+        context: {
+          kind: "explain-grade",
+          question: input.question,
+          ideas: input.ideas.map((idea) => ({ id: idea.id, text: idea.text })),
+          interviewLocked: input.interviewLocked === true,
+        },
+      }),
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as { grade?: unknown; unavailable?: boolean };
+    if (body.unavailable || body.grade === undefined) return null;
+    return parseExplainGrade(JSON.stringify(body.grade), input.ideas);
+  } catch {
+    return null;
+  }
 }
 
 async function postCompanion(input: unknown): Promise<string | null> {

@@ -15,9 +15,13 @@ vi.mock("../../learning/learning-db", () => ({
   saveProgress: (progress: LessonProgress) => saveProgress(progress),
 }));
 
+const modelCompanionAvailable = vi.fn(async () => false);
+const requestExplainGrade = vi.fn();
+
 vi.mock("../../ai/companion-client", () => ({
-  modelCompanionAvailable: async () => false,
+  modelCompanionAvailable: () => modelCompanionAvailable(),
   requestLessonReply: async () => null,
+  requestExplainGrade: (input: unknown) => requestExplainGrade(input),
 }));
 
 const drill = drillFor("idempotency")!;
@@ -34,6 +38,10 @@ describe("concept lesson answer colors", () => {
     loadProgress.mockReset();
     saveProgress.mockReset();
     saveProgress.mockResolvedValue(undefined);
+    modelCompanionAvailable.mockReset();
+    requestExplainGrade.mockReset();
+    modelCompanionAvailable.mockResolvedValue(false);
+    requestExplainGrade.mockResolvedValue(null);
     useLabStore.setState({ interviewLocked: false, reviewUnlocked: false, modelOptIn: false });
   });
 
@@ -96,5 +104,63 @@ describe("concept lesson answer colors", () => {
     expect(rightReply.className).toContain("text-ok");
     expect(rightReply.textContent).toBe(right.reply);
     await waitFor(() => expect(saveProgress).toHaveBeenCalled());
+  });
+});
+
+describe("concept lesson explain grading", () => {
+  const explanation = "A timeout means we do not know whether the charge happened, so a retry needs the same key.";
+
+  beforeEach(() => {
+    loadProgress.mockReset();
+    saveProgress.mockReset();
+    saveProgress.mockResolvedValue(undefined);
+    modelCompanionAvailable.mockReset();
+    requestExplainGrade.mockReset();
+    modelCompanionAvailable.mockResolvedValue(false);
+    requestExplainGrade.mockResolvedValue(null);
+    useLabStore.setState({ interviewLocked: false, reviewUnlocked: false, modelOptIn: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("keeps the self-check and says AI grading is unavailable when the model is off", async () => {
+    const user = userEvent.setup();
+    renderLesson({ currentStep: 3, furthestStep: 3, explanation });
+    await screen.findByTestId("lesson-explanation");
+    expect(screen.getByRole("button", { name: "Speak your answer" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Check my answer" }));
+    expect(await screen.findByText("Did you say these?")).toBeTruthy();
+    expect((await screen.findByTestId("explain-grade-unavailable")).textContent).toBe("AI grading is unavailable.");
+    for (const idea of drill.explain.ideas) {
+      expect(screen.getByText(idea.text)).toBeTruthy();
+    }
+    await user.click(screen.getByRole("checkbox", { name: drill.explain.ideas[0]!.text }));
+    expect(requestExplainGrade).not.toHaveBeenCalled();
+  });
+
+  it("shows covered and missed ideas beside the self-check", async () => {
+    const user = userEvent.setup();
+    modelCompanionAvailable.mockResolvedValue(true);
+    requestExplainGrade.mockResolvedValue({
+      covered: [drill.explain.ideas[0]!.id],
+      missed: [drill.explain.ideas[1]!.id, drill.explain.ideas[2]!.id],
+      note: "You named the unknown result, but not the shared key or saving it first.",
+    });
+    renderLesson({ currentStep: 3, furthestStep: 3, explanation });
+    await screen.findByTestId("lesson-explanation");
+    await user.click(screen.getByRole("button", { name: "Check my answer" }));
+    expect(await screen.findByTestId("explain-grade")).toBeTruthy();
+    expect(screen.getByText("Covered")).toBeTruthy();
+    expect(screen.getByText("Missed")).toBeTruthy();
+    expect(screen.getByText("You named the unknown result, but not the shared key or saving it first.")).toBeTruthy();
+    expect(screen.getByText("Did you say these?")).toBeTruthy();
+    expect(requestExplainGrade).toHaveBeenCalledWith(expect.objectContaining({
+      question: drill.explain.heading,
+      answer: explanation,
+      ideas: drill.explain.ideas.map((idea) => ({ id: idea.id, text: idea.text })),
+    }));
+    await user.click(screen.getByRole("checkbox", { name: drill.explain.ideas[1]!.text }));
   });
 });
