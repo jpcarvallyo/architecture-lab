@@ -115,9 +115,16 @@ function architectureCheck(scenario: Scenario, outcome: TestOutcome, check: Chec
 
 export const SIMULATION_UNAVAILABLE = "The graph could not be simulated.";
 export const NOTHING_TO_TEST = "Nothing to test yet";
+export const ADD_CLIENT_FOR_TRAFFIC = "Add a Client so there is traffic to test.";
 
 export function nothingToSimulate(outcome: TestOutcome): boolean {
   return !outcome.simulation && (outcome.diagnostics ?? []).some((item) => item.code === "NO_INGRESS");
+}
+
+export function nothingToSimulateMessage(outcome: TestOutcome, architecture?: Architecture): string | null {
+  if (!nothingToSimulate(outcome)) return null;
+  if ((architecture?.nodes.length ?? 0) > 0) return ADD_CLIENT_FOR_TRAFFIC;
+  return NOTHING_TO_TEST;
 }
 
 export function architectureForExplanation(
@@ -251,8 +258,9 @@ function failureCause(outcome: TestOutcome, scenario: Scenario, architecture: Ar
 
 export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDiagnosis = false, architecture?: Architecture): OutcomeDescription {
   const heading = outcome.passed ? `${outcome.name} holds` : `${outcome.name} fails`;
-  if (nothingToSimulate(outcome)) {
-    return { heading: NOTHING_TO_TEST, body: NOTHING_TO_TEST };
+  const emptyMessage = nothingToSimulateMessage(outcome, architecture);
+  if (emptyMessage) {
+    return { heading: emptyMessage, body: emptyMessage };
   }
   if (!outcome.simulation) {
     return { heading, body: visibleDiagnosticDetail(outcome.diagnostics, hideDiagnosis) };

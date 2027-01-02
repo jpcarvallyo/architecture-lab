@@ -410,6 +410,27 @@ describe("describeOutcome", () => {
     }
   });
 
+  it("asks for a Client when the canvas has components but no traffic source", () => {
+    const scenario = getScenario("campaign-generation");
+    if (!scenario) throw new Error("campaign-generation");
+    const architecture = emptyArchitecture();
+    architecture.nodes.push(createNode("agent-harness", { x: 40, y: 40 }));
+    const outcome = publicOutcome("campaign-generation", architecture, "cg-normal").outcome;
+    expect(outcome.simulation).toBeNull();
+    expect(outcome.passed).toBe(false);
+    expect(describeOutcome(outcome, scenario, false, architecture)).toEqual({
+      heading: "Add a Client so there is traffic to test.",
+      body: "Add a Client so there is traffic to test.",
+    });
+    expect(describeOutcome(publicOutcome("campaign-generation", emptyArchitecture(), "cg-normal").outcome, scenario).heading).toBe("Nothing to test yet");
+    expect(requirementVerdict({
+      requirementId: "cg-generate",
+      publicTests: scenario.publicTests,
+      results: [outcome],
+      freshnessByTest: { "cg-normal": "current" },
+    })).toMatchObject({ text: "Not tested yet", tone: "neutral" });
+  });
+
   it("leaves an empty run ungraded in the requirement list", () => {
     const scenario = getScenario("document-processing");
     if (!scenario) throw new Error("document-processing");

@@ -8,7 +8,7 @@ import type { Scenario } from "../scenarios/types";
 import { useLabStore } from "../store/lab-store";
 import { formatCheckLimit, formatCheckValue, formatP95 } from "./check-format";
 import { visibleSelectedTestName } from "./phase3-presentation";
-import { architectureForExplanation, chartDisplayValue, chartSeries, chartUsesSeconds, describeOutcome, displayMetric, NOTHING_TO_TEST, nothingToSimulate, visibleCheckNote, visibleDiagnosticDetail, type EvidenceFreshness } from "./workspace-evidence";
+import { architectureForExplanation, chartDisplayValue, chartSeries, chartUsesSeconds, describeOutcome, displayMetric, nothingToSimulate, nothingToSimulateMessage, visibleCheckNote, visibleDiagnosticDetail, type EvidenceFreshness } from "./workspace-evidence";
 
 const JUSTIFICATION_FIELDS = [
   ["requirements", "What were the most important requirements?"],
@@ -48,15 +48,14 @@ export function EvidenceDock({
 }) {
   const store = useLabStore();
   const publicTests = scenario?.publicTests ?? [];
+  const testedArchitecture = active
+    ? architectureForExplanation(store.architecture, store.testedArchitectures[active.testId], freshness === "current")
+    : undefined;
   const described = active && scenario
-    ? describeOutcome(
-      active,
-      scenario,
-      diagnosisHidden,
-      architectureForExplanation(store.architecture, store.testedArchitectures[active.testId], freshness === "current"),
-    )
+    ? describeOutcome(active, scenario, diagnosisHidden, testedArchitecture)
     : null;
-  const emptyRun = Boolean(active && nothingToSimulate(active));
+  const emptyMessage = active ? nothingToSimulateMessage(active, testedArchitecture) : null;
+  const emptyRun = emptyMessage !== null;
   const selectedName = visibleSelectedTestName(selectedTestId, scenario, Boolean(store.report)) ?? "Selected test";
   const test = scenario?.publicTests.find((item) => item.id === active?.testId)
     ?? (store.report ? scenario?.hiddenTests.find((item) => item.id === active?.testId) : undefined);
@@ -73,9 +72,6 @@ export function EvidenceDock({
     previous: point.previous === undefined ? undefined : chartDisplayValue(point.previous, chartSeconds),
   }));
   const chartLimit = typeof p95Limit === "number" ? chartDisplayValue(p95Limit, chartSeconds) : undefined;
-  const testedArchitecture = active
-    ? architectureForExplanation(store.architecture, store.testedArchitectures[active.testId], freshness === "current")
-    : undefined;
   const frontend = scenario?.track === "frontend";
 
   return (
@@ -145,7 +141,7 @@ export function EvidenceDock({
             <div>
               <p className="flex min-w-0 items-baseline gap-2">
                 <span className={`text-[15px] font-medium ${emptyRun ? "text-muted-foreground" : active.passed ? "text-foreground" : "text-fail"}`} data-testid="test-outcome">
-                  {emptyRun ? NOTHING_TO_TEST : `${active.passed ? "Passed" : "Failed"}: ${active.name}`}
+                  {emptyRun ? emptyMessage : `${active.passed ? "Passed" : "Failed"}: ${active.name}`}
                 </span>
                 {!emptyRun && active.simulation && (
                   <span className="shrink-0 font-mono text-[11px] text-muted-foreground">rev {active.simulation.architectureRevision}</span>

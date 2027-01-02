@@ -12,7 +12,7 @@ import {
   simulationEvidenceReply,
 } from "./policy";
 import type { TestOutcome } from "../grading/evaluate";
-import { describeOutcome, NOTHING_TO_TEST, publicSimulationDiagnostic } from "../ui/workspace-evidence";
+import { ADD_CLIENT_FOR_TRAFFIC, describeOutcome, NOTHING_TO_TEST, publicSimulationDiagnostic } from "../ui/workspace-evidence";
 
 export const GENERIC_ASSISTANT_REPLY =
   "I can inspect the architecture or requirements, add a named component, connect named components, or change a replica count. Simulation numbers come only from the simulator.";
@@ -243,6 +243,7 @@ function designSenseReply(scenario: Scenario | null, results: TestOutcome[], rev
   if (!scenario) return `${latest.name} ${latest.passed ? "passed" : "failed"}. Which requirement should this design satisfy?`;
   const described = describeOutcome(latest, scenario, false, architecture);
   if (described.heading === NOTHING_TO_TEST) return `${NOTHING_TO_TEST}.`;
+  if (described.heading === ADD_CLIENT_FOR_TRAFFIC) return ADD_CLIENT_FOR_TRAFFIC;
   if (latest.passed) {
     return `${latest.name} met the public checks. Which requirement should this design satisfy next?`;
   }
