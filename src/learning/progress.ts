@@ -58,7 +58,7 @@ export function visitStep(progress: LessonProgress, step: number): LessonProgres
   return { ...progress, currentStep: step };
 }
 
-/** Reopening a finished lesson clears the chart and drill picks, and keeps the saved explanation and review. */
+/** Reopening a finished lesson clears the chart and drill picks, hides the ideas until Check, and keeps the saved explanation, ticks, and review. */
 export function openLesson(progress: LessonProgress): LessonProgress {
   if (!progress.review) return progress;
   return {
@@ -69,6 +69,7 @@ export function openLesson(progress: LessonProgress): LessonProgress {
     revealedWatchSteps: 0,
     triedFixes: [],
     applyPicks: [],
+    ideasChecked: false,
   };
 }
 

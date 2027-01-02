@@ -54,6 +54,20 @@ type SpeechWindow = typeof globalThis & {
   webkitSpeechRecognition?: new () => SpeechRecognizer;
 };
 
+export function applySpokenRevision(current: string, previousSpoken: string, spoken: string): string {
+  const nextSpoken = spoken.trim();
+  const previous = previousSpoken.trim();
+  if (!previous) return mergeSpokenAnswer(current, nextSpoken);
+  if (nextSpoken.startsWith(previous)) {
+    return mergeSpokenAnswer(current, nextSpoken.slice(previous.length).trim());
+  }
+  const index = current.lastIndexOf(previous);
+  if (index < 0) return mergeSpokenAnswer(current, nextSpoken);
+  const before = current.slice(0, index).trimEnd();
+  const after = current.slice(index + previous.length).trimStart();
+  return [before, nextSpoken, after].filter(Boolean).join(" ");
+}
+
 export function mergeSpokenAnswer(existing: string, spoken: string): string {
   const speech = spoken.trim();
   if (!speech) return existing;

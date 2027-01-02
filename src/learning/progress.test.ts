@@ -33,6 +33,8 @@ describe("lesson progress", () => {
       triedFixes: [0, 1],
       applyPicks: [0],
       explanation: "A timeout means we do not know.",
+      ideasChecked: true,
+      tickedIdeas: ["no-answer"],
     }, today);
     const replay = openLesson(finished);
     expect(replay.predictPick).toBeNull();
@@ -41,6 +43,19 @@ describe("lesson progress", () => {
     expect(replay.applyPicks).toEqual([]);
     expect(replay.explanation).toBe("A timeout means we do not know.");
     expect(replay.review).toEqual(finished.review);
+    expect(replay.ideasChecked).toBe(false);
+    expect(replay.tickedIdeas).toEqual(finished.tickedIdeas);
+  });
+
+  it("keeps checked ideas when an unfinished lesson is reopened", () => {
+    const checked = {
+      ...emptyProgress("idempotency"),
+      explanation: "A timeout means we do not know.",
+      ideasChecked: true,
+      tickedIdeas: ["no-answer"],
+    };
+    expect(openLesson(checked).ideasChecked).toBe(true);
+    expect(openLesson(checked).tickedIdeas).toEqual(["no-answer"]);
   });
 
   it("keeps an unfinished guess when the lesson is reopened", () => {

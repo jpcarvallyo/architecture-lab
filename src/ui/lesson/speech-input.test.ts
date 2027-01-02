@@ -4,6 +4,7 @@ import {
   SPEECH_ERROR,
   SPEECH_LISTENING,
   SPEECH_UNAVAILABLE,
+  applySpokenRevision,
   createSpeechInput,
   mergeSpokenAnswer,
   type SpeechErrorEvent,
@@ -80,6 +81,14 @@ describe("mergeSpokenAnswer", () => {
     );
     expect(mergeSpokenAnswer("A retry needs the same key. ", "so nobody is charged twice")).toBe(
       "A retry needs the same key. so nobody is charged twice",
+    );
+  });
+});
+
+describe("applySpokenRevision", () => {
+  it("replaces a revised spoken phrase and keeps the typed words", () => {
+    expect(applySpokenRevision("the key word please", "the key word", "the keyword is saved first")).toBe(
+      "the keyword is saved first please",
     );
   });
 });

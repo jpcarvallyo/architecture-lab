@@ -122,6 +122,61 @@ test("typing during speech is kept", async ({ page, context }) => {
   await expect(page.getByTestId("lesson-explanation")).toHaveValue(`${DRILL_EXPLANATION} Typed while listening. and the key stays the same`);
 });
 
+test("a revised speech result replaces the earlier spoken words after typing", async ({ page, context }) => {
+  await context.grantPermissions(["microphone"]);
+  await page.addInitScript(() => {
+    class FakeRecognition {
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null;
+      onerror: ((event: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        (window as unknown as { __speech?: FakeRecognition }).__speech = this;
+      }
+      stop() {
+        this.onend?.();
+      }
+    }
+    const scope = window as unknown as { SpeechRecognition: typeof FakeRecognition; webkitSpeechRecognition: typeof FakeRecognition };
+    scope.SpeechRecognition = FakeRecognition;
+    scope.webkitSpeechRecognition = FakeRecognition;
+    const media = navigator.mediaDevices ?? ({} as MediaDevices);
+    media.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] }) as unknown as MediaStream;
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: media });
+  });
+  await clearStorage(page);
+  await page.goto("/concepts/idempotency");
+  await page.getByRole("button", { name: DRILL.predict.options.find((option) => option.correct)!.text }).click();
+  await page.getByRole("button", { name: "See what happens" }).click();
+  for (let i = 1; i < DRILL.watch.steps.length; i += 1) {
+    await page.getByRole("button", { name: "Show what happens next" }).click();
+  }
+  await page.getByRole("button", { name: "Try to fix it" }).click();
+  await page.getByRole("button", { name: DRILL.fix.choices.find((choice) => choice.works)!.text }).click();
+  await page.getByRole("button", { name: "Explain it" }).click();
+  await page.getByRole("button", { name: "Speak your answer" }).click();
+  await expect(page.getByText("Listening", { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const speech = (window as unknown as { __speech?: { onresult: ((event: unknown) => void) | null } }).__speech;
+    speech?.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: "the key word" } }],
+    });
+  });
+  await expect(page.getByTestId("lesson-explanation")).toHaveValue("the key word");
+  await page.getByTestId("lesson-explanation").fill("the key word please");
+  await page.evaluate(() => {
+    const speech = (window as unknown as { __speech?: { onresult: ((event: unknown) => void) | null } }).__speech;
+    speech?.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: "the keyword is saved first" } }],
+    });
+  });
+  await expect(page.getByTestId("lesson-explanation")).toHaveValue("the keyword is saved first please");
+});
+
 test("editing a checked answer shows Check again and keeps the ideas", async ({ page }) => {
   await clearStorage(page);
   await page.goto("/concepts/idempotency");
@@ -144,7 +199,7 @@ test("editing a checked answer shows Check again and keeps the ideas", async ({ 
   }
 });
 
-test("replaying a finished lesson keeps the ideas, explanation, ticks, and review date", async ({ page }) => {
+test("replaying a finished lesson hides the ideas until Check is pressed again", async ({ page }) => {
   await clearStorage(page);
   await page.getByRole("button", { name: "Concepts", exact: true }).click();
   await page.getByTestId("concept-open-backpressure").click();
@@ -165,12 +220,55 @@ test("replaying a finished lesson keeps the ideas, explanation, ticks, and revie
   await page.getByTestId("concept-open-backpressure").click();
   await page.getByRole("button", { name: "Explain", exact: true }).click();
   await expect(page.getByTestId("lesson-explanation")).toHaveValue(BACKPRESSURE_EXPLANATION);
-  await expect(page.getByText("Did you get these across?")).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: "Jobs arrive faster than they’re finished, so the extra work piles up." })).toBeChecked();
+  await expect(page.getByText("Did you get these across?")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Check it against the key ideas" })).toBeVisible();
   const replayed = await readProgress(page, "backpressure");
   expect(replayed.explanation).toBe(BACKPRESSURE_EXPLANATION);
   expect(replayed.tickedIdeas).toEqual(finished.tickedIdeas);
   expect(replayed.review).toEqual(finished.review);
+
+  await page.getByRole("button", { name: "Check it against the key ideas" }).click();
+  await expect(page.getByText("Did you get these across?")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Jobs arrive faster than they’re finished, so the extra work piles up." })).toBeChecked();
+});
+
+test("replaying a finished drill hides the ideas until Check my answer", async ({ page }) => {
+  await finishIdempotency(page);
+  const finished = await readProgress(page, "idempotency");
+  await page.getByRole("button", { name: "Concepts, distributed systems" }).click();
+  await page.getByTestId("concept-open-idempotency").click();
+  await page.getByRole("button", { name: "Explain", exact: true }).click();
+  await expect(page.getByTestId("lesson-explanation")).toHaveValue(DRILL_EXPLANATION);
+  await expect(page.getByText("Did you say these?")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Check my answer" })).toBeVisible();
+  const replayed = await readProgress(page, "idempotency");
+  expect(replayed.explanation).toBe(DRILL_EXPLANATION);
+  expect(replayed.tickedIdeas).toEqual(finished.tickedIdeas);
+  expect(replayed.review).toEqual(finished.review);
+
+  await page.getByRole("button", { name: "Check my answer" }).click();
+  await expect(page.getByText("Did you say these?")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: DRILL.explain.ideas[0]!.text })).toBeChecked();
+});
+
+test("reloading an unfinished lesson keeps its checked ideas", async ({ page }) => {
+  await clearStorage(page);
+  await page.goto("/concepts/idempotency");
+  await page.getByRole("button", { name: DRILL.predict.options.find((option) => option.correct)!.text }).click();
+  await page.getByRole("button", { name: "See what happens" }).click();
+  for (let i = 1; i < DRILL.watch.steps.length; i += 1) {
+    await page.getByRole("button", { name: "Show what happens next" }).click();
+  }
+  await page.getByRole("button", { name: "Try to fix it" }).click();
+  await page.getByRole("button", { name: DRILL.fix.choices.find((choice) => choice.works)!.text }).click();
+  await page.getByRole("button", { name: "Explain it" }).click();
+  await page.getByTestId("lesson-explanation").fill(DRILL_EXPLANATION);
+  await page.getByRole("button", { name: "Check my answer" }).click();
+  await page.getByRole("checkbox", { name: DRILL.explain.ideas[0]!.text }).click();
+  await expect.poll(async () => (await readProgress(page, "idempotency")).tickedIdeas).toContain(DRILL.explain.ideas[0]!.id);
+  await page.reload();
+  await expect(page.getByText("Did you say these?")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: DRILL.explain.ideas[0]!.text })).toBeChecked();
 });
 
 test("with no model, the lesson says nothing about AI grading", async ({ page }) => {

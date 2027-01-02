@@ -7,6 +7,7 @@ import {
   SPEECH_SERVICE_NOTICE,
   SPEECH_UNAVAILABLE,
   browserSpeechRecognizer,
+  applySpokenRevision,
   createSpeechInput,
   mergeSpokenAnswer,
   requestMicrophonePermission,
@@ -54,7 +55,7 @@ export function SpokenAnswerMic({
         const next = emittedRef.current === null
           ? mergeSpokenAnswer(current, spoken)
           : editedRef.current
-            ? mergeSpokenAnswer(current, spokenDelta(spokenRef.current, spoken))
+            ? applySpokenRevision(current, spokenRef.current, spoken)
             : mergeSpokenAnswer(baseRef.current, spoken);
         spokenRef.current = spoken;
         emittedRef.current = next;
@@ -125,11 +126,6 @@ export function SpokenAnswerMic({
       </p>
     </div>
   );
-}
-
-function spokenDelta(previous: string, spoken: string): string {
-  if (previous && spoken.startsWith(previous)) return spoken.slice(previous.length).trim();
-  return spoken;
 }
 
 function speechNoticePending(): boolean {
