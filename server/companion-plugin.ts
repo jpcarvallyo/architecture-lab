@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Plugin } from "vite";
+import type { Plugin, ViteDevServer, PreviewServer } from "vite";
 import { handleCompanionNode, sendCompanionFailure } from "./companion-node.ts";
+import { setCompanionBindHost } from "./companion-runtime.ts";
 
 export function companionPlugin(): Plugin {
-  const attach = (server: { middlewares: { use: (handler: (request: IncomingMessage, response: ServerResponse, next: () => void) => void) => void } }) => {
-    server.middlewares.use((request, response, next) => {
+  const attach = (server: ViteDevServer | PreviewServer) => {
+    setCompanionBindHost(server.config.server.host ?? server.config.preview.host);
+    server.middlewares.use((request: IncomingMessage, response: ServerResponse, next: () => void) => {
       if (!request.url?.startsWith("/api/companion") && !request.url?.startsWith("/api/lesson-grade")) {
         next();
         return;

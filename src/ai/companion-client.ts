@@ -62,20 +62,15 @@ export async function lessonGradeAvailable(): Promise<boolean> {
 }
 
 export async function requestExplainGrade(
-  input: ExplainGradeRequest & { interviewLocked?: boolean },
+  input: { conceptId: string; answer: string; ideas: ExplainGradeRequest["ideas"] },
 ): Promise<ExplainGrade | null> {
   try {
     const response = await fetch("/api/lesson-grade", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        message: input.answer,
-        context: {
-          kind: "explain-grade",
-          question: input.question,
-          ideas: input.ideas.map((idea) => ({ id: idea.id, text: idea.text })),
-          interviewLocked: input.interviewLocked === true,
-        },
+        conceptId: input.conceptId,
+        answer: input.answer,
       }),
     });
     if (!response.ok) return null;

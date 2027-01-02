@@ -1,9 +1,4 @@
 import { INTERVIEW_SAFE_REPLY, interviewReplyLeaksSolution } from "../src/ai/interview-guard.ts";
-import {
-  explainGradeMessages,
-  parseExplainGrade,
-  readExplainGradeRequest,
-} from "../src/learning/explain-grade.ts";
 import { lessonModelReply } from "../src/learning/tutor-numbers.ts";
 import { lessonPrompt, lessonRequestBlocked, readLessonContext } from "./lesson-context.ts";
 
@@ -207,12 +202,8 @@ export function createCompanionHandler(deps: HandlerDeps) {
       if (blocked) return { status: 403, body: { error: blocked } };
     }
 
-    const gradeRequest = parsed.context?.kind === "explain-grade"
-      ? readExplainGradeRequest(parsed.message, parsed.context)
-      : null;
-    if (gradeRequest && !gradeRequest.ok) return { status: 400, body: { error: gradeRequest.error } };
-    if (gradeRequest?.ok && gradeRequest.interviewLocked) {
-      return { status: 403, body: { error: "A locked interview cannot use the lesson tutor." } };
+    if (parsed.context?.kind === "explain-grade") {
+      return { status: 400, body: { error: "Explain grade context is malformed." } };
     }
 
     const started = deps.usage.begin(auth.principal.id, deps.now(), deps.limits);
@@ -222,9 +213,7 @@ export function createCompanionHandler(deps: HandlerDeps) {
     const scenario = publicScenario(parsed.context?.scenario, interview);
     const simulation = (parsed.context?.simulation ?? []).filter((result) => result.visibility !== "hidden" || parsed.context?.reviewUnlocked);
     const capabilities = interview ? INTERVIEW_CAPABILITIES : (parsed.context?.capabilities ?? []);
-    const system = gradeRequest?.ok
-      ? explainGradeMessages(gradeRequest.request)
-      : lesson?.ok
+    const system = lesson?.ok
       ? [
           { role: "system" as const, content: lessonPrompt() },
           { role: "system" as const, content: JSON.stringify({ facts: lesson.context.facts, concept: lesson.context.concept, step: lesson.context.step }) },
@@ -248,13 +237,11 @@ export function createCompanionHandler(deps: HandlerDeps) {
     try {
       reply = await Promise.race([
         deps.model.complete(
-          gradeRequest?.ok
-            ? system
-            : [
-                ...system,
-                ...(parsed.history ?? []).slice(-8).map((turn) => ({ role: turn.role, content: turn.text })),
-                { role: "user", content: parsed.message ?? "" },
-              ],
+          [
+            ...system,
+            ...(parsed.history ?? []).slice(-8).map((turn) => ({ role: turn.role, content: turn.text })),
+            { role: "user", content: parsed.message ?? "" },
+          ],
           { maxOutputTokens: deps.limits.maxOutputTokens, signal: controller.signal },
         ),
         new Promise<string>((_, reject) => {
@@ -272,10 +259,6 @@ export function createCompanionHandler(deps: HandlerDeps) {
 
     const clipped = reply.slice(0, deps.limits.maxOutputTokens * 4);
     deps.usage.finish(auth.principal.id, estimateTokens(clipped), deps.now());
-    if (gradeRequest?.ok) {
-      const grade = parseExplainGrade(clipped, gradeRequest.request.ideas);
-      return grade ? { status: 200, body: { grade } } : { status: 200, body: { unavailable: true } };
-    }
     if (interview && interviewReplyLeaksSolution(clipped)) reply = INTERVIEW_SAFE_REPLY;
     else if (lesson?.ok) reply = lessonModelReply(clipped, lesson.context.facts, lesson.context.concept);
     else reply = clipped;

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
-import { modelCompanionAvailable, requestLessonReply } from "../../ai/companion-client";
+import { lessonGradeAvailable, modelCompanionAvailable, requestLessonReply } from "../../ai/companion-client";
 import { CONCEPTS, TRACK_LABEL, conceptById } from "../../concepts/library";
 import { drillFor, type ConceptDrill } from "../../learning/concept-drills";
 import { questionFor } from "../../learning/concept-questions";
@@ -32,6 +32,7 @@ import {
 import { useLabStore } from "../../store/lab-store";
 import { ConceptHandbook } from "../ConceptHandbook";
 import { ExplainGradePanel } from "./ExplainGradePanel";
+import { LessonGradeOptIn } from "./LessonGradeOptIn";
 import { LessonShell } from "./LessonShell";
 import { LessonTutorPanel, type TutorTurn } from "./LessonTutorPanel";
 import { SpokenAnswerMic } from "./SpokenAnswerMic";
@@ -74,8 +75,9 @@ export function ConceptLesson({
   const [tutorDraft, setTutorDraft] = useState("");
   const [tutorThinking, setTutorThinking] = useState(false);
   const [modelAvailable, setModelAvailable] = useState(false);
+  const [gradingAvailable, setGradingAvailable] = useState(false);
   const [liveMessage, setLiveMessage] = useState("");
-  const explainGrade = useExplainGrade();
+  const explainGrade = useExplainGrade(modelOptIn);
   const tutorButtonRef = useRef<HTMLButtonElement>(null);
   const tutorSeq = useRef(0);
   const requestEpoch = useRef(0);
@@ -103,6 +105,11 @@ export function ConceptLesson({
   useEffect(() => {
     void modelCompanionAvailable().then(setModelAvailable);
   }, []);
+
+  useEffect(() => {
+    if (step !== "explain") return;
+    void lessonGradeAvailable().then(setGradingAvailable);
+  }, [step]);
 
   if (interviewClosed && tutorOpen) setTutorOpen(false);
   if (!modelOptIn && tutorThinking) setTutorThinking(false);
@@ -380,13 +387,16 @@ export function ConceptLesson({
             onCheck={() => {
               persist({ ...progressRef.current, ideasChecked: true });
               explainGrade.start({
-                question: drill.explain.heading,
+                conceptId,
                 answer: progressRef.current.explanation,
                 ideas: drill.explain.ideas.map((idea) => ({ id: idea.id, text: idea.text })),
                 interviewLocked: interviewClosed,
               });
             }}
             gradeView={explainGrade.view}
+            gradingAvailable={gradingAvailable}
+            modelOptIn={modelOptIn}
+            onModelOptIn={setModelOptIn}
             onTick={(id, on) => persist({
               ...progressRef.current,
               tickedIdeas: on ? [...new Set([...progressRef.current.tickedIdeas, id])] : progressRef.current.tickedIdeas.filter((item) => item !== id),
@@ -512,6 +522,9 @@ function Panel(props: {
   onTick: (id: string, on: boolean) => void;
   onApply: (index: number) => void;
   gradeView: ExplainGradeView;
+  gradingAvailable: boolean;
+  modelOptIn: boolean;
+  onModelOptIn: (value: boolean) => void;
 }) {
   if (props.step === "predict") {
     return (
@@ -594,7 +607,14 @@ function Panel(props: {
       <section className="flex min-w-0 flex-[2.1] flex-col gap-4 rounded-lg border border-border p-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <label className="text-sm font-medium" htmlFor="lesson-explanation">Your answer</label>
-          <SpokenAnswerMic value={props.progress.explanation} onChange={props.onExplanation} />
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <LessonGradeOptIn
+              available={props.gradingAvailable}
+              modelOptIn={props.modelOptIn}
+              onModelOptIn={props.onModelOptIn}
+            />
+            <SpokenAnswerMic value={props.progress.explanation} onChange={props.onExplanation} />
+          </div>
         </div>
         <Textarea
           id="lesson-explanation"

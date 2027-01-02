@@ -39,9 +39,11 @@ import {
   type QueueSettings,
   type Solution,
 } from "../../learning/queue-model";
+import { lessonGradeAvailable } from "../../ai/companion-client";
 import { useLabStore } from "../../store/lab-store";
 import { ConceptHandbook } from "../ConceptHandbook";
 import { ExplainGradePanel } from "./ExplainGradePanel";
+import { LessonGradeOptIn } from "./LessonGradeOptIn";
 import { LessonShell } from "./LessonShell";
 import { LessonTutorPanel, type TutorTurn } from "./LessonTutorPanel";
 import { useExplainGrade, type ExplainGradeView } from "./useExplainGrade";
@@ -77,6 +79,8 @@ export function BackpressureLesson({
   const startScenario = useLabStore((state) => state.startScenario);
   const interviewLocked = useLabStore((state) => state.interviewLocked);
   const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
+  const modelOptIn = useLabStore((state) => state.modelOptIn);
+  const setModelOptIn = useLabStore((state) => state.setModelOptIn);
   const setView = useLabStore((state) => state.setView);
   const reducedMotion = usePrefersReducedMotion();
   const [progress, setProgress] = useState<LessonProgress>(() => emptyProgress(BACKPRESSURE.conceptId));
@@ -90,7 +94,8 @@ export function BackpressureLesson({
   const [playhead, setPlayhead] = useState(0);
   const [watchDone, setWatchDone] = useState(false);
   const [checked, setChecked] = useState(false);
-  const explainGrade = useExplainGrade();
+  const explainGrade = useExplainGrade(modelOptIn);
+  const [gradingAvailable, setGradingAvailable] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [lockedNotice, setLockedNotice] = useState(false);
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -128,6 +133,11 @@ export function BackpressureLesson({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (step !== "explain") return;
+    void lessonGradeAvailable().then(setGradingAvailable);
+  }, [step]);
 
   if (interviewClosed && tutorOpen) setTutorOpen(false);
   if (interviewClosed && !lockRevoked) {
@@ -335,7 +345,7 @@ export function BackpressureLesson({
     setChecked(true);
     persist({ ...progressRef.current, ideasChecked: true });
     explainGrade.start({
-      question: BACKPRESSURE.explain.heading,
+      conceptId: BACKPRESSURE.conceptId,
       answer: progressRef.current.explanation,
       ideas: BACKPRESSURE.ideas.map((idea) => ({ id: idea.id, text: idea.text })),
       interviewLocked: interviewClosed,
@@ -477,6 +487,9 @@ export function BackpressureLesson({
           onExplanation={persistExplanation}
           onCheck={checkExplanation}
           gradeView={explainGrade.view}
+          gradingAvailable={gradingAvailable}
+          modelOptIn={modelOptIn}
+          onModelOptIn={setModelOptIn}
           onTick={(id, on) => persist({
             ...progressRef.current,
             tickedIdeas: on ? [...new Set([...progressRef.current.tickedIdeas, id])] : progressRef.current.tickedIdeas.filter((item) => item !== id),
@@ -625,6 +638,9 @@ function ApplyOrExplain(props: {
   onExplanation: (value: string) => void;
   onCheck: () => void;
   gradeView: ExplainGradeView;
+  gradingAvailable: boolean;
+  modelOptIn: boolean;
+  onModelOptIn: (value: boolean) => void;
   onTick: (id: string, on: boolean) => void;
   onPick: (index: number) => void;
   onApply: () => void;
@@ -638,7 +654,14 @@ function ApplyOrExplain(props: {
       <section className="flex min-w-0 flex-[2.1] flex-col gap-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <label className="text-sm font-medium" htmlFor="lesson-explanation">Your explanation</label>
-          <SpokenAnswerMic value={props.progress.explanation} onChange={props.onExplanation} />
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <LessonGradeOptIn
+              available={props.gradingAvailable}
+              modelOptIn={props.modelOptIn}
+              onModelOptIn={props.onModelOptIn}
+            />
+            <SpokenAnswerMic value={props.progress.explanation} onChange={props.onExplanation} />
+          </div>
         </div>
         <Textarea
           id="lesson-explanation"

@@ -2,10 +2,12 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { handleCompanionNode, sendCompanionFailure } from "./companion-node.ts";
+import { setCompanionBindHost } from "./companion-runtime.ts";
 
 const root = path.resolve(import.meta.dirname, "../dist");
 const host = process.env.COMPANION_HOST || "127.0.0.1";
 const port = Number(process.env.COMPANION_PORT || 4321);
+setCompanionBindHost(host);
 
 const types: Record<string, string> = {
   ".css": "text/css",

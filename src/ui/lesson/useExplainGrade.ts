@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { lessonGradeAvailable, requestExplainGrade } from "../../ai/companion-client";
-import type { ExplainGrade, ExplainGradeRequest } from "../../learning/explain-grade";
+import type { ExplainGrade, ExplainIdea } from "../../learning/explain-grade";
 
 export type ExplainGradeView =
   | { status: "idle" }
@@ -8,11 +8,17 @@ export type ExplainGradeView =
   | { status: "ready"; grade: ExplainGrade }
   | { status: "unavailable" };
 
-export function useExplainGrade() {
+export function useExplainGrade(modelOptIn: boolean) {
   const epoch = useRef(0);
   const [view, setView] = useState<ExplainGradeView>({ status: "idle" });
 
-  const start = (request: ExplainGradeRequest & { interviewLocked?: boolean }) => {
+  const start = (request: {
+    conceptId: string;
+    answer: string;
+    ideas: ExplainIdea[];
+    interviewLocked?: boolean;
+  }) => {
+    if (!modelOptIn) return;
     const id = epoch.current + 1;
     epoch.current = id;
     setView({ status: "loading" });

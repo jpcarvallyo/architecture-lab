@@ -131,23 +131,27 @@ describe("concept lesson explain grading", () => {
     cleanup();
   });
 
-  it("keeps the self-check and says AI grading is unavailable when the model is off", async () => {
+  it("keeps the self-check and sends no grading request while Model replies is off", async () => {
     const user = userEvent.setup();
+    lessonGradeAvailable.mockResolvedValue(true);
     renderLesson({ currentStep: 3, furthestStep: 3, explanation });
     await screen.findByTestId("lesson-explanation");
     expect(screen.getByRole("button", { name: "Speak your answer" })).toBeTruthy();
+    await screen.findByTestId("lesson-grade-model-opt-in");
+    const statusCalls = lessonGradeAvailable.mock.calls.length;
     await user.click(screen.getByRole("button", { name: "Check my answer" }));
     expect(await screen.findByText("Did you say these?")).toBeTruthy();
-    expect((await screen.findByTestId("explain-grade-unavailable")).textContent).toBe("AI grading is unavailable.");
     for (const idea of drill.explain.ideas) {
       expect(screen.getByText(idea.text)).toBeTruthy();
     }
     await user.click(screen.getByRole("checkbox", { name: drill.explain.ideas[0]!.text }));
+    expect(lessonGradeAvailable.mock.calls.length).toBe(statusCalls);
     expect(requestExplainGrade).not.toHaveBeenCalled();
   });
 
   it("shows covered and missed ideas beside the self-check", async () => {
     const user = userEvent.setup();
+    useLabStore.setState({ modelOptIn: true });
     lessonGradeAvailable.mockResolvedValue(true);
     requestExplainGrade.mockResolvedValue({
       covered: [drill.explain.ideas[0]!.id],
@@ -163,9 +167,8 @@ describe("concept lesson explain grading", () => {
     expect(screen.getByText("You named the unknown result, but not the shared key or saving it first.")).toBeTruthy();
     expect(screen.getByText("Did you say these?")).toBeTruthy();
     expect(requestExplainGrade).toHaveBeenCalledWith(expect.objectContaining({
-      question: drill.explain.heading,
+      conceptId: "idempotency",
       answer: explanation,
-      ideas: drill.explain.ideas.map((idea) => ({ id: idea.id, text: idea.text })),
     }));
     await user.click(screen.getByRole("checkbox", { name: drill.explain.ideas[1]!.text }));
   });

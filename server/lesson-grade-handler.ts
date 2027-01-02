@@ -1,15 +1,13 @@
-import {
-  explainGradeMessages,
-  parseExplainGrade,
-  readExplainGradeRequest,
-} from "../src/learning/explain-grade.ts";
+import { explainGradeMessages, parseExplainGrade } from "../src/learning/explain-grade.ts";
 import type {
+  CompanionAuth,
   CompanionLimits,
   CompanionModel,
   CompanionRequest,
   CompanionResponse,
   CompanionUsage,
 } from "./companion-handler.ts";
+import { lessonExplain, readLessonGradeBody } from "./lesson-explain.ts";
 
 const LESSON_GRADE_PRINCIPAL = "lesson-grade";
 
@@ -18,6 +16,9 @@ interface LessonGradeDeps {
   limits: CompanionLimits;
   usage: CompanionUsage;
   now: () => number;
+  providerCallsAuthorized: boolean;
+  loopback: boolean;
+  authenticate: (request: CompanionRequest) => Promise<CompanionAuth>;
 }
 
 function header(request: CompanionRequest, name: string): string | undefined {
@@ -36,10 +37,21 @@ function estimateTokens(text: string): number {
 }
 
 export function createLessonGradeHandler(deps: LessonGradeDeps) {
+  const gradingOpen = () => Boolean(deps.model) && deps.providerCallsAuthorized;
+
+  const refuseRemote = async (request: CompanionRequest): Promise<CompanionResponse | null> => {
+    if (deps.loopback) return null;
+    const auth = await deps.authenticate(request);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    return null;
+  };
+
   return async function handle(request: CompanionRequest): Promise<CompanionResponse> {
     const url = request.url.split("?")[0] ?? "";
     if (url === "/api/lesson-grade/status" && request.method === "GET") {
-      return { status: 200, body: { available: Boolean(deps.model) } };
+      const refused = await refuseRemote(request);
+      if (refused) return refused;
+      return { status: 200, body: { available: gradingOpen() } };
     }
     if (url !== "/api/lesson-grade" || request.method !== "POST") {
       return { status: 404, body: { error: "Not found" } };
@@ -48,20 +60,24 @@ export function createLessonGradeHandler(deps: LessonGradeDeps) {
       return { status: 413, body: { error: "Companion request is too large." } };
     }
     if (!sameSite(request)) return { status: 403, body: { error: "Cross-site companion requests are refused." } };
+    if (!deps.providerCallsAuthorized) {
+      return { status: 403, body: { error: "This caller is not authorized to use the model companion." } };
+    }
+    const refused = await refuseRemote(request);
+    if (refused) return refused;
     if (!deps.model) return { status: 503, body: { error: "Model companion is not configured." } };
 
-    let parsed: { message?: unknown; context?: unknown };
+    let parsed: unknown;
     try {
-      parsed = JSON.parse(request.body) as { message?: unknown; context?: unknown };
+      parsed = JSON.parse(request.body) as unknown;
     } catch {
       return { status: 400, body: { error: "Companion request was not valid JSON." } };
     }
 
-    const gradeRequest = readExplainGradeRequest(parsed.message, parsed.context);
-    if (!gradeRequest.ok) return { status: 400, body: { error: gradeRequest.error } };
-    if (gradeRequest.interviewLocked) {
-      return { status: 403, body: { error: "A locked interview cannot use the lesson tutor." } };
-    }
+    const gradeBody = readLessonGradeBody(parsed);
+    if (!gradeBody.ok) return { status: 400, body: { error: gradeBody.error } };
+    const explain = lessonExplain(gradeBody.conceptId);
+    if (!explain) return { status: 400, body: { error: "Lesson grade request is malformed." } };
 
     const started = deps.usage.begin(LESSON_GRADE_PRINCIPAL, deps.now(), deps.limits);
     if (!started.ok) return { status: started.status, body: { error: started.error } };
@@ -71,7 +87,11 @@ export function createLessonGradeHandler(deps: LessonGradeDeps) {
     let reply = "";
     try {
       reply = await Promise.race([
-        deps.model.complete(explainGradeMessages(gradeRequest.request), {
+        deps.model.complete(explainGradeMessages({
+          question: explain.question,
+          answer: gradeBody.answer,
+          ideas: explain.ideas,
+        }), {
           maxOutputTokens: deps.limits.maxOutputTokens,
           signal: controller.signal,
         }),
@@ -90,7 +110,7 @@ export function createLessonGradeHandler(deps: LessonGradeDeps) {
 
     const clipped = reply.slice(0, deps.limits.maxOutputTokens * 4);
     deps.usage.finish(LESSON_GRADE_PRINCIPAL, estimateTokens(clipped), deps.now());
-    const grade = parseExplainGrade(clipped, gradeRequest.request.ideas);
+    const grade = parseExplainGrade(clipped, explain.ideas);
     return grade ? { status: 200, body: { grade } } : { status: 200, body: { unavailable: true } };
   };
 }

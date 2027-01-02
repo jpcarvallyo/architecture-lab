@@ -273,69 +273,17 @@ describe("companion handler", () => {
     expect(payload).not.toContain("at most 90 words");
   });
 
-  const gradeIdeas = [
-    { id: "no-answer", text: "No answer doesn’t mean it failed. It means you don’t know." },
-    { id: "same-key", text: "Every retry carries the same key, so the repeat is recognized." },
-    { id: "save-first", text: "The key is saved before the action, so a crash can’t lose it." },
-  ];
-  const gradeBody = {
-    message: "A timeout means we do not know whether the charge happened, so a retry needs the same key.",
-    context: {
-      kind: "explain-grade",
-      question: "A teammate says the queue never loses a job. What do you tell them?",
-      ideas: gradeIdeas,
-    },
-  };
-
-  it("returns a structured Explain grade and sends only grading inputs", async () => {
-    const { handler, calls } = setup({
-      reply: JSON.stringify({
-        covered: ["no-answer", "same-key"],
-        missed: ["save-first"],
-        note: "The shared retry key is there, but saving it first is missing.",
-      }),
-    });
-    const response = await handler(post(gradeBody, allowed));
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({
-      grade: {
-        covered: ["no-answer", "same-key"],
-        missed: ["save-first"],
-        note: "The shared retry key is there, but saving it first is missing.",
-      },
-    });
-    const payload = calls[0]?.messages.map((message) => message.content).join("\n") ?? "";
-    expect(payload).toContain(gradeBody.context.question);
-    expect(payload).toContain(gradeBody.message);
-    expect(payload).toContain("no-answer");
-    expect(payload).not.toContain("You are a tutor sitting with the candidate's current architecture.");
-    expect(payload).not.toContain("at most 90 words");
-    expect(payload).not.toContain("hiddenTests");
-  });
-
-  it("falls back when an Explain grade reply uses unknown idea ids", async () => {
-    const { handler } = setup({
-      reply: JSON.stringify({ covered: ["invented"], missed: ["no-answer"], note: "Nice writing." }),
-    });
-    const response = await handler(post(gradeBody, allowed));
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({ unavailable: true });
-  });
-
-  it("refuses an Explain grade during a locked interview and does not call the provider", async () => {
+  it("refuses an Explain grade prompt and does not call the provider", async () => {
     const { handler, calls } = setup();
     const response = await handler(post({
-      ...gradeBody,
-      context: { ...gradeBody.context, interviewLocked: true },
+      message: "A timeout means we do not know whether the charge happened, so a retry needs the same key.",
+      context: {
+        kind: "explain-grade",
+        question: "A teammate says the queue never loses a job. What do you tell them?",
+        ideas: [{ id: "no-answer", text: "No answer doesn’t mean it failed. It means you don’t know." }],
+      },
     }, allowed));
-    expect(response.status).toBe(403);
-    expect(calls).toHaveLength(0);
-  });
-
-  it("does not grade an Explain answer when the model is off", async () => {
-    const { handler, calls } = setup({ model: false });
-    const response = await handler(post(gradeBody, allowed));
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(400);
     expect(calls).toHaveLength(0);
   });
 });

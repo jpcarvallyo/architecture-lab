@@ -31,6 +31,7 @@ export function configuredCompanionModel(): CompanionModel | null {
 }
 
 export function configuredLessonGradeModel(): CompanionModel | null {
+  if (process.env.COMPANION_PROVIDER_CALLS !== "authorized") return null;
   const key = process.env.OPENAI_API_KEY;
   if (!key) return null;
   return openaiCompanionModel(key);
