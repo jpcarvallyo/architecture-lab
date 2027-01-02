@@ -626,6 +626,10 @@ export const useLabStore = create<LabState>((set, get) => ({
       const latest = get();
       const stillLocked = latest.interviewLocked && !latest.reviewUnlocked;
       let safeReply = stillLocked ? sanitizeInterviewReply(reply, interviewAssistanceReply(scenarioOf(latest.scenarioId))) : reply;
+      if (stillLocked) {
+        const blocked = safeReply.match(/^(.+ cannot connect to [^.]+)\./);
+        if (blocked) safeReply = `${blocked[1]}.`;
+      }
       const previousAssistant = [...latest.conversation].reverse().find((turn) => turn.role === "assistant")?.text;
       if (safeReply === GENERIC_ASSISTANT_REPLY && previousAssistant === GENERIC_ASSISTANT_REPLY) {
         const selectedLabel = latest.architecture.nodes.find((node) => node.id === latest.selectedNodeId)?.label ?? null;
@@ -687,7 +691,7 @@ export const useLabStore = create<LabState>((set, get) => ({
         });
         finish(planned.reply);
       } else {
-        finish(/replica/i.test(executed.error) || /<=\s*500|>=\s*1/.test(executed.error) ? "Replicas can be 1 to 500." : executed.error);
+        finish(executed.error);
       }
       return;
     }

@@ -214,14 +214,16 @@ export function planCandidateMutation(message: string, architecture: Architectur
   }
 
   if (/^connect\b/i.test(text)) {
-    const directed = text.match(/^connect\s+(.+?)\s+to\s+(.+)$/i);
+    const kindSuffix = text.match(/^(connect\s+.+\s+to\s+.+)\s+(async|sync)$/i);
+    const connectText = kindSuffix?.[1] ?? text;
+    const kind = kindSuffix?.[2]?.toLowerCase() === "async" ? "async" : "sync";
+    const directed = connectText.match(/^connect\s+(.+?)\s+to\s+(.+)$/i);
     if (!directed) return clarify('The connection direction was missing. Use "Connect <component> to <component>".');
     const source = resolveExactNode(architecture, directed[1] ?? "");
     const target = resolveExactNode(architecture, directed[2] ?? "");
     if (!source || source === "ambiguous" || !target || target === "ambiguous" || source.id === target.id) {
       return clarify('Both components were not named exactly. Use "Connect <component> to <component>".');
     }
-    const kind = /\basync\b/i.test(text) ? "async" : "sync";
     const call: MutationToolCall = {
       name: "connect_components",
       args: { sourceId: source.id, targetId: target.id, kind },

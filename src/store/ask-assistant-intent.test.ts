@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
+import { connectionError } from "../domain/connections";
 import { useLabStore } from "./lab-store";
 
 async function clearDesign() {
@@ -186,4 +187,152 @@ describe("askAssistant command results", () => {
       expect(after.conversation.at(-1)?.text).not.toMatch(/Set Background worker replicas/);
     }
   });
+});
+
+const GUIDED_CONNECT_QUESTION =
+  "You asked about this design: API gateway, Background worker. Which requirement should this placement satisfy: Document processing happens asynchronously after the upload is accepted.";
+const INTERVIEW_CONNECT_QUESTION =
+  "Interview mode can clarify the prompt and ask how your choice meets it. It will not confirm a design or name a fix. What requirement is this part of the design supposed to satisfy, and what evidence would show that? Requirement to account for: Document processing happens asynchronously after the upload is accepted.";
+
+function edgeLabels() {
+  const architecture = useLabStore.getState().architecture;
+  return architecture.edges.map((edge) => {
+    const source = architecture.nodes.find((node) => node.id === edge.source)?.label;
+    const target = architecture.nodes.find((node) => node.id === edge.target)?.label;
+    return `${source}->${target}:${edge.kind}`;
+  });
+}
+
+function nodeLabels() {
+  return useLabStore.getState().architecture.nodes.map((node) => node.label).sort();
+}
+
+describe("askAssistant connection replies and kinds", () => {
+  for (const mode of ["guided", "interview"] as const) {
+    it(`keeps the connection reason when ${mode} mode cannot connect Background worker to Client`, async () => {
+      await startMode(mode);
+      const store = useLabStore.getState();
+      store.dispatch({ type: "add_component", componentType: "worker" });
+      store.dispatch({ type: "add_component", componentType: "client" });
+      const worker = nodeNamed("Background worker");
+      const client = nodeNamed("Client");
+      const fullReason = connectionError(worker, client);
+      if (!fullReason) throw new Error("expected illegal connection");
+
+      await useLabStore.getState().askAssistant("Connect Background worker to Client");
+      const state = useLabStore.getState();
+      expect(state.architecture.edges).toHaveLength(0);
+      expect(nodeLabels()).toEqual(["Background worker", "Client"]);
+      expect(state.conversation.at(-1)?.text).not.toBe("Replicas can be 1 to 500.");
+      expect(state.conversation.at(-1)?.text).toBe(
+        mode === "interview" ? "Background worker cannot connect to Client." : fullReason,
+      );
+    });
+
+    it(`leaves an illegal connection unchanged in ${mode} mode and does not reverse it`, async () => {
+      await startMode(mode);
+      const store = useLabStore.getState();
+      store.dispatch({ type: "add_component", componentType: "client" });
+      store.dispatch({ type: "add_component", componentType: "postgres" });
+      const client = nodeNamed("Client");
+      const database = nodeNamed("PostgreSQL");
+      const fullReason = connectionError(client, database);
+      if (!fullReason) throw new Error("expected illegal connection");
+
+      await useLabStore.getState().askAssistant("Connect Client to PostgreSQL");
+      let state = useLabStore.getState();
+      expect(state.architecture.edges).toHaveLength(0);
+      expect(nodeLabels()).toEqual(["Client", "PostgreSQL"]);
+      expect(state.conversation.at(-1)?.text).toBe(
+        mode === "interview" ? "Client cannot connect to PostgreSQL." : fullReason,
+      );
+      if (mode === "interview") {
+        expect(state.conversation.at(-1)?.text).not.toContain("can connect to");
+      } else {
+        expect(state.conversation.at(-1)?.text).toContain("Client can connect to");
+      }
+
+      await useLabStore.getState().askAssistant("Connect PostgreSQL to Client");
+      state = useLabStore.getState();
+      expect(state.architecture.edges).toHaveLength(0);
+      expect(edgeLabels()).toEqual([]);
+      expect(state.conversation.at(-1)?.text).toBe(
+        mode === "interview"
+          ? "PostgreSQL cannot connect to Client."
+          : connectionError(database, client),
+      );
+    });
+
+    it(`does not apply a partial between-add when a connection is illegal in ${mode} mode`, async () => {
+      await startMode(mode);
+      const store = useLabStore.getState();
+      store.dispatch({ type: "add_component", componentType: "client" });
+      store.dispatch({ type: "add_component", componentType: "postgres" });
+      const queue = { type: "message-queue" as const, label: "Message queue" };
+      const database = nodeNamed("PostgreSQL");
+      const fullReason = connectionError(queue, database);
+      if (!fullReason) throw new Error("expected illegal connection");
+
+      await useLabStore.getState().askAssistant("Add a queue between Client and PostgreSQL");
+      const state = useLabStore.getState();
+      expect(state.architecture.nodes.some((node) => node.type === "message-queue")).toBe(false);
+      expect(state.architecture.edges).toHaveLength(0);
+      expect(nodeLabels()).toEqual(["Client", "PostgreSQL"]);
+      expect(state.conversation.at(-1)?.text).toBe(
+        mode === "interview" ? "Message queue cannot connect to PostgreSQL." : fullReason,
+      );
+    });
+
+    it(`answers what to connect the API gateway to without guessing in ${mode} mode`, async () => {
+      await startMode(mode);
+      const store = useLabStore.getState();
+      store.dispatch({ type: "add_component", componentType: "api-gateway" });
+      store.dispatch({ type: "add_component", componentType: "worker" });
+      const before = useLabStore.getState().architecture;
+
+      await useLabStore.getState().askAssistant("What should I connect API gateway to?");
+      const state = useLabStore.getState();
+      expect(state.architecture).toEqual(before);
+      expect(state.conversation.at(-1)?.text).not.toContain("I will not guess the topology in interview mode");
+      expect(state.conversation.at(-1)?.text).toBe(
+        mode === "interview" ? INTERVIEW_CONNECT_QUESTION : GUIDED_CONNECT_QUESTION,
+      );
+    });
+
+    it(`sets async and sync connections from the command suffix in ${mode} mode`, async () => {
+      await startMode(mode);
+      let store = useLabStore.getState();
+      store.dispatch({ type: "add_component", componentType: "api-gateway" });
+      store.dispatch({ type: "add_component", componentType: "message-queue" });
+      const gateway = nodeNamed("API gateway");
+      const queue = nodeNamed("Message queue");
+
+      await useLabStore.getState().askAssistant("Connect API gateway to Message queue async");
+      let state = useLabStore.getState();
+      expect(state.architecture.edges).toHaveLength(1);
+      expect(state.architecture.edges[0]).toMatchObject({
+        source: gateway.id,
+        target: queue.id,
+        kind: "async",
+      });
+      expect(state.conversation.at(-1)?.text).toBe("Connected API gateway to Message queue with a async connection.");
+
+      await startMode(mode);
+      store = useLabStore.getState();
+      store.dispatch({ type: "add_component", componentType: "client" });
+      store.dispatch({ type: "add_component", componentType: "api-gateway" });
+      const client = nodeNamed("Client");
+      const nextGateway = nodeNamed("API gateway");
+
+      await useLabStore.getState().askAssistant("Connect Client to API gateway sync");
+      state = useLabStore.getState();
+      expect(state.architecture.edges).toHaveLength(1);
+      expect(state.architecture.edges[0]).toMatchObject({
+        source: client.id,
+        target: nextGateway.id,
+        kind: "sync",
+      });
+      expect(state.conversation.at(-1)?.text).toBe("Connected Client to API gateway with a sync connection.");
+    });
+  }
 });

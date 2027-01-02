@@ -13,6 +13,7 @@ import {
 } from "./policy";
 import type { TestOutcome } from "../grading/evaluate";
 import { ADD_CLIENT_FOR_TRAFFIC, describeOutcome, NOTHING_TO_TEST, publicSimulationDiagnostic } from "../ui/workspace-evidence";
+import { questionOrNegation } from "./authorization";
 
 export const GENERIC_ASSISTANT_REPLY =
   "I can inspect the architecture or requirements, add a named component, connect named components, or change a replica count. Simulation numbers come only from the simulator.";
@@ -164,7 +165,7 @@ export function runOfflineAssistant(input: {
     return { reply: `Set ${target.label} replicas to ${count}.`, architecture: result.architecture, mutations: 1, assumptions };
   }
 
-  if (/connect/i.test(message)) {
+  if (/connect/i.test(message) && !questionOrNegation(message)) {
     const parts = architecture.nodes;
     if (parts.length < 2) return { reply: "Add at least two components before connecting them.", architecture, mutations, assumptions };
     assumptions.push("Connected the two most recently discussed components only if you named them.");
