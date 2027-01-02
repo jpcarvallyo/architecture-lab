@@ -130,7 +130,7 @@ export function EvidenceDock({
           <p className="mt-2 text-sm" data-testid="unrun-selection">{selectedName} has not been run.</p>
         )}
         {freshness !== "current" && active && (
-          <div className="mt-2">
+          <div className="mt-2" data-testid="result-stale">
             <p className="text-[15px] font-medium">{active.name} results are from rev {active.simulation?.architectureRevision ?? "an earlier run"}</p>
             <p className="text-xs text-load">Out of date</p>
             <p className="text-xs text-muted-foreground">The design has changed since this run. Run the tests again to see what your change did.</p>
