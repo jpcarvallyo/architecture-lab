@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ideasFor, pickReviewIdea, reviewHeading, type ReviewIdea } from "../learning/library";
@@ -18,6 +18,7 @@ export function ConceptReview({
   const [idea, setIdea] = useState<ReviewIdea | null>(null);
   const [answer, setAnswer] = useState("");
   const [shown, setShown] = useState(false);
+  const askedSave = useRef(Promise.resolve());
 
   useEffect(() => {
     if (!conceptId) return;
@@ -25,16 +26,14 @@ export function ConceptReview({
     void loadProgress(conceptId).then((saved) => {
       if (cancelled) return;
       const nextIdea = pickReviewIdea(saved) ?? ideasFor(conceptId)[0] ?? null;
-      setProgress(saved);
+      const opened = nextIdea
+        ? { ...saved, ideaAskedAt: { ...saved.ideaAskedAt, [nextIdea.id]: new Date().toISOString() } }
+        : saved;
+      setProgress(opened);
       setIdea(nextIdea);
       setAnswer("");
       setShown(false);
-      if (nextIdea) {
-        void saveProgress({
-          ...saved,
-          ideaAskedAt: { ...saved.ideaAskedAt, [nextIdea.id]: new Date().toISOString() },
-        });
-      }
+      if (nextIdea) askedSave.current = saveProgress(opened);
     });
     return () => {
       cancelled = true;
@@ -48,13 +47,16 @@ export function ConceptReview({
 
   const grade = async (remembered: boolean) => {
     if (!progress.review) return;
+    await askedSave.current;
+    const latest = await loadProgress(progress.conceptId);
+    const review = latest.review ?? progress.review;
     const missed = remembered
-      ? (progress.missedIdeas ?? []).filter((id) => id !== idea.id)
-      : [...new Set([...(progress.missedIdeas ?? []), idea.id])];
+      ? (latest.missedIdeas ?? []).filter((id) => id !== idea.id)
+      : [...new Set([...(latest.missedIdeas ?? []), idea.id])];
     await saveProgress({
-      ...progress,
+      ...latest,
       missedIdeas: missed,
-      review: nextReview(progress.review, remembered, new Date()),
+      review: nextReview(review, remembered, new Date()),
     });
     setProgress(null);
     setIdea(null);

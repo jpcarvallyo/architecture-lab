@@ -1,4 +1,4 @@
-import { EXPLAIN_GRADE_UNAVAILABLE, type ExplainGrade, type ExplainIdea } from "../../learning/explain-grade";
+import { EXPLAIN_GRADE_FAILED, type ExplainGrade, type ExplainIdea } from "../../learning/explain-grade";
 import type { ExplainGradeView } from "./useExplainGrade";
 
 function ideaText(ideas: ExplainIdea[], id: string): string {
@@ -34,7 +34,7 @@ export function ExplainGradePanel({
     return <p className="text-sm text-muted-foreground" data-testid="explain-grade-loading">Grading your answer…</p>;
   }
   if (view.status === "unavailable") {
-    return <p className="text-sm text-muted-foreground" data-testid="explain-grade-unavailable">{EXPLAIN_GRADE_UNAVAILABLE}</p>;
+    return <p className="text-sm text-muted-foreground" data-testid="explain-grade-unavailable">{EXPLAIN_GRADE_FAILED}</p>;
   }
   const grade: ExplainGrade = view.grade;
   return (

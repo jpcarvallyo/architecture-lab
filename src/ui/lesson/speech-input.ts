@@ -1,4 +1,5 @@
 export const SPEECH_LISTENING = "Listening. Speak your answer, then stop.";
+export const SPEECH_SERVICE_NOTICE = "Your browser may send audio to its speech service.";
 export const SPEECH_UNAVAILABLE = "Speaking is unavailable in this browser.";
 export const SPEECH_DENIED = "Microphone permission was denied. You can still type your answer.";
 export const SPEECH_ERROR = "Speech recognition stopped. You can still type your answer.";

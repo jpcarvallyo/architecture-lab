@@ -1,4 +1,5 @@
 export const EXPLAIN_GRADE_UNAVAILABLE = "AI grading is unavailable.";
+export const EXPLAIN_GRADE_FAILED = "Grading didn't work. Use the checklist above.";
 export const EXPLAIN_GRADE_NOTE_LIMIT = 280;
 
 export interface ExplainIdea {

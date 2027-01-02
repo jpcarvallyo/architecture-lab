@@ -26,7 +26,7 @@ export function useExplainGrade(modelOptIn: boolean) {
       const available = await lessonGradeAvailable();
       if (id !== epoch.current) return;
       if (!available || request.interviewLocked) {
-        setView({ status: "unavailable" });
+        setView({ status: "idle" });
         return;
       }
       const grade = await requestExplainGrade(request);

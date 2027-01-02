@@ -94,6 +94,7 @@ export function BackpressureLesson({
   const [playhead, setPlayhead] = useState(0);
   const [watchDone, setWatchDone] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [checkedExplanation, setCheckedExplanation] = useState("");
   const explainGrade = useExplainGrade(modelOptIn);
   const [gradingAvailable, setGradingAvailable] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
@@ -121,6 +122,7 @@ export function BackpressureLesson({
       progressRef.current = opened;
       setProgress(opened);
       setChecked(opened.ideasChecked);
+      setCheckedExplanation(opened.ideasChecked ? opened.explanation : "");
       setStep(stepAt(opened.currentStep));
       const watchAlreadyDone = opened.furthestStep >= stepIndex("fix") || Boolean(opened.review);
       setWatchDone(watchAlreadyDone);
@@ -343,6 +345,7 @@ export function BackpressureLesson({
 
   const checkExplanation = () => {
     setChecked(true);
+    setCheckedExplanation(progressRef.current.explanation);
     persist({ ...progressRef.current, ideasChecked: true });
     explainGrade.start({
       conceptId: BACKPRESSURE.conceptId,
@@ -482,6 +485,7 @@ export function BackpressureLesson({
           step={step}
           progress={progress}
           checked={checked}
+          checkedExplanation={checkedExplanation}
           picked={picked}
           lockedNotice={lockedNotice}
           onExplanation={persistExplanation}
@@ -633,6 +637,7 @@ function ApplyOrExplain(props: {
   step: LessonStep;
   progress: LessonProgress;
   checked: boolean;
+  checkedExplanation: string;
   picked: number[];
   lockedNotice: boolean;
   onExplanation: (value: string) => void;
@@ -675,6 +680,11 @@ function ApplyOrExplain(props: {
             <Button className="h-11 px-5" variant="secondary" disabled={!longEnough} onClick={props.onCheck}>Check it against the key ideas</Button>
             {!longEnough && <span className="text-sm text-muted-foreground">A sentence or two is enough.</span>}
           </div>
+        )}
+        {props.checked && props.progress.explanation !== props.checkedExplanation && (
+          <Button className="h-11 self-start px-5" variant="secondary" disabled={!longEnough} onClick={props.onCheck}>
+            Check again
+          </Button>
         )}
         {props.checked && (
           <>

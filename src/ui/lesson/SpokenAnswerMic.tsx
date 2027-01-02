@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import {
   SPEECH_IDLE,
   SPEECH_LISTENING,
+  SPEECH_SERVICE_NOTICE,
   SPEECH_UNAVAILABLE,
   browserSpeechRecognizer,
   createSpeechInput,
@@ -27,8 +28,17 @@ export function SpokenAnswerMic({
   const [phase, setPhase] = useState<SpeechPhase>(supported ? "idle" : "unavailable");
   const [message, setMessage] = useState(supported ? SPEECH_IDLE : SPEECH_UNAVAILABLE);
   const onChangeRef = useRef(onChange);
+  const valueRef = useRef(value);
   const baseRef = useRef(value);
+  const spokenRef = useRef("");
+  const emittedRef = useRef<string | null>(null);
+  const editedRef = useRef(false);
   const speechRef = useRef<SpeechInput | null>(null);
+  const [showNotice, setShowNotice] = useState(() => speechNoticePending());
+
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -39,7 +49,16 @@ export function SpokenAnswerMic({
       createRecognizer: browserSpeechRecognizer,
       requestPermission: requestMicrophonePermission,
       onTranscript: (spoken) => {
-        onChangeRef.current(mergeSpokenAnswer(baseRef.current, spoken));
+        const current = valueRef.current;
+        if (emittedRef.current !== null && current !== emittedRef.current) editedRef.current = true;
+        const next = emittedRef.current === null
+          ? mergeSpokenAnswer(current, spoken)
+          : editedRef.current
+            ? mergeSpokenAnswer(current, spokenDelta(spokenRef.current, spoken))
+            : mergeSpokenAnswer(baseRef.current, spoken);
+        spokenRef.current = spoken;
+        emittedRef.current = next;
+        onChangeRef.current(next);
       },
       onPhase: (next, text) => {
         setPhase(next);
@@ -64,6 +83,11 @@ export function SpokenAnswerMic({
       return;
     }
     baseRef.current = value;
+    spokenRef.current = "";
+    emittedRef.current = null;
+    editedRef.current = false;
+    rememberSpeechNotice();
+    setShowNotice(false);
     void speech.start();
   };
 
@@ -90,6 +114,9 @@ export function SpokenAnswerMic({
           Listening
         </span>
       )}
+      {showNotice && supported && (
+        <span className="text-sm text-muted-foreground">{SPEECH_SERVICE_NOTICE}</span>
+      )}
       {message && phase !== "listening" && (
         <span className="text-sm text-muted-foreground">{message}</span>
       )}
@@ -98,4 +125,25 @@ export function SpokenAnswerMic({
       </p>
     </div>
   );
+}
+
+function spokenDelta(previous: string, spoken: string): string {
+  if (previous && spoken.startsWith(previous)) return spoken.slice(previous.length).trim();
+  return spoken;
+}
+
+function speechNoticePending(): boolean {
+  try {
+    return localStorage.getItem("architecture-lab-speech-notice") !== "seen";
+  } catch {
+    return true;
+  }
+}
+
+function rememberSpeechNotice() {
+  try {
+    localStorage.setItem("architecture-lab-speech-notice", "seen");
+  } catch {
+    // The notice can show again if storage is unavailable.
+  }
 }

@@ -26,7 +26,7 @@ export function ConceptsView() {
   const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
   const [route, setRoute] = useState<ConceptRoute>(currentRoute);
   const [progressById, setProgressById] = useState<Record<string, LessonProgress>>({});
-  const today = new Date();
+  const [today] = useState(() => new Date());
   const open = conceptPagesOpen(interviewLocked, reviewUnlocked);
   const selectedId = route.kind === "concept" ? route.id : null;
   const selected = selectedId ? conceptById(selectedId) : undefined;
