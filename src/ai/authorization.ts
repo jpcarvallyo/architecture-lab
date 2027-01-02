@@ -232,7 +232,7 @@ export function planCandidateMutation(message: string, architecture: Architectur
       kind: "mutate",
       calls: [call],
       operations: [operationFromCall(call)],
-      reply: `Connected ${source.label} to ${target.label} with a ${kind} connection.`,
+      reply: `Connected ${source.label} to ${target.label} with ${kind === "async" ? "an" : "a"} ${kind} connection.`,
     };
   }
 

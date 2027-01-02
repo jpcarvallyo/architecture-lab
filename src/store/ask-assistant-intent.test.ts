@@ -315,7 +315,7 @@ describe("askAssistant connection replies and kinds", () => {
         target: queue.id,
         kind: "async",
       });
-      expect(state.conversation.at(-1)?.text).toBe("Connected API gateway to Message queue with a async connection.");
+      expect(state.conversation.at(-1)?.text).toBe("Connected API gateway to Message queue with an async connection.");
 
       await startMode(mode);
       store = useLabStore.getState();
