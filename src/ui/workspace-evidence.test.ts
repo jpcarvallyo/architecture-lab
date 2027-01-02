@@ -16,8 +16,10 @@ const FIXTURES = {
 } as Record<string, Architecture>;
 import {
   chartSeries,
+  chartUsesSeconds,
   architectureForExplanation,
   describeOutcome,
+  visibleCheckNote,
   evidenceFreshness,
   evidenceIdentity,
   freshnessFor,
@@ -338,6 +340,9 @@ describe("describeOutcome", () => {
     expect(described.body).not.toMatch(/Engine origin/);
     const hidden = describeOutcome(outcome, scenario, true, architecture);
     expect(hidden.body).not.toMatch(/can't keep up|Engine origin|Work is waiting/);
+    const failed = outcome.checks.find((check) => !check.passed);
+    if (!failed) throw new Error("peak check");
+    expect(visibleCheckNote(outcome, failed, scenario, architecture, false)).toMatch(/failure shows up/);
   });
 
   it("keeps the tested worker capacity after the design is edited", () => {
@@ -387,6 +392,22 @@ describe("describeOutcome", () => {
     }
     const duplicate = describeOutcome(publicOutcome("campaign-generation", architecture, "cg-f3").outcome, campaign, false, architecture);
     expect(duplicate.body).toBe("The campaign was published twice.");
+    for (const testId of ["cg-f1", "cg-f2", "cg-f3", "cg-f4", "cg-f5", "cg-f6"]) {
+      const outcome = publicOutcome("campaign-generation", architecture, testId).outcome;
+      const failed = outcome.checks.find((check) => !check.passed);
+      if (!failed) throw new Error(`${testId} check`);
+      expect(visibleCheckNote(outcome, failed, campaign, architecture, false), testId).toBeNull();
+      const verdict = requirementVerdict({
+        requirementId: failed.requirementId,
+        publicTests: campaign.publicTests,
+        results: [outcome],
+        freshnessByTest: { [testId]: "current" },
+      });
+      const sentence = describeOutcome(outcome, campaign, false, architecture).body.split(". ")[0]?.replace(/\.$/, "") ?? "";
+      expect(sentence.length, testId).toBeGreaterThan(0);
+      expect(verdict.text, testId).toContain(sentence);
+      expect(verdict.text, testId).not.toMatch(/Altered executions|limit 0|Duplicate publishes|Unauthorized executions/);
+    }
   });
 
   it("leaves an empty run ungraded in the requirement list", () => {
@@ -571,5 +592,10 @@ describe("chart values", () => {
     expect(series[0]?.p95Ms).toBe(0);
     expect(series[1]?.p95Ms).toBe(12.5);
     expect(series[1]?.previous).toBe(0);
+  });
+
+  it("switches the chart to seconds once a value reaches 1000 ms", () => {
+    expect(chartUsesSeconds([931, 2500])).toBe(true);
+    expect(chartUsesSeconds([931, 999])).toBe(false);
   });
 });

@@ -185,6 +185,39 @@ function plainFailedCheck(check: CheckOutcome): string {
   return summary.endsWith(".") ? summary : `${summary}.`;
 }
 
+export function componentMayBeNamed(
+  outcome: TestOutcome,
+  scenario: Scenario,
+  architecture: Architecture | undefined,
+  label: string | null,
+): boolean {
+  if (!label) return false;
+  const sample = outcome.simulation?.nodes.find((node) => node.label === label);
+  if (!sample) return false;
+  const capacity = configuredCapacity(architecture, label);
+  const arrival = arrivalRate(outcome, scenario);
+  const belowArrivals = capacity !== null && arrival > capacity;
+  const waiting = sample.queueDepth > 0;
+  return sample.health === "saturated" || sample.health === "unavailable" || (waiting && belowArrivals);
+}
+
+export function visibleCheckNote(
+  outcome: TestOutcome,
+  check: CheckOutcome,
+  scenario: Scenario,
+  architecture: Architecture | undefined,
+  hideDiagnosis: boolean,
+): string | null {
+  if (hideDiagnosis || check.passed || !check.consequence) return null;
+  if (check.originLabel && !componentMayBeNamed(outcome, scenario, architecture, check.originLabel)) return null;
+  return check.consequence;
+}
+
+export function plainCampaignFailure(check: CheckOutcome): string | null {
+  const metric = metricName(check.actual);
+  return metric && PLAIN_FAILURES[metric] ? PLAIN_FAILURES[metric]! : null;
+}
+
 function failureCause(outcome: TestOutcome, scenario: Scenario, architecture: Architecture | undefined): string {
   const failed = outcome.checks.filter((check) => !check.passed);
   const originLabel = failed.find((check) => check.originLabel)?.originLabel ?? null;
@@ -195,7 +228,7 @@ function failureCause(outcome: TestOutcome, scenario: Scenario, architecture: Ar
   const waiting = Boolean(sample && sample.queueDepth > 0);
   const overCapacity = sample?.health === "saturated";
   const down = sample?.health === "unavailable";
-  const nameOrigin = Boolean(originLabel && (overCapacity || down || (waiting && belowArrivals)));
+  const nameOrigin = componentMayBeNamed(outcome, scenario, architecture, originLabel);
   const sentences: string[] = [];
   if (nameOrigin && originLabel && belowArrivals && capacity !== null) {
     sentences.push(`${originLabel} can't keep up. It handles ${capacity}/s and ${arrival}/s arrive.`);
@@ -286,7 +319,7 @@ export function requirementVerdict(input: {
   let tone: VerdictTone;
   let testId: string | null = covering[0]?.id ?? null;
   if (failing[0]) {
-    const brief = formatCheckBrief(failing[0].check);
+    const brief = plainCampaignFailure(failing[0].check) ?? formatCheckBrief(failing[0].check);
     const named = `Not met in ${failing[0].result.name}.`;
     text = brief.endsWith(".") ? `${named} ${brief}` : `${named} ${brief}`;
     tone = "fail";
@@ -426,6 +459,15 @@ export function restoreActiveResultId(input: {
     result.visibility === "hidden" && (!scenarioKnown || input.hiddenTestIds.includes(result.testId))
   ));
   return hiddenResults.at(-1)?.testId ?? null;
+}
+
+export function chartUsesSeconds(values: number[]): boolean {
+  return values.some((value) => Number.isFinite(value) && value >= 1000);
+}
+
+export function chartDisplayValue(ms: number, seconds: boolean): number {
+  if (!Number.isFinite(ms)) return ms;
+  return seconds ? ms / 1000 : ms;
 }
 
 export function chartSeries(

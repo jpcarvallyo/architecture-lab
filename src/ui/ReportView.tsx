@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { getScenario } from "../scenarios/catalog";
 import { useLabStore } from "../store/lab-store";
 import { assessmentSentence, requirementEvidence, SCORE_GROUPS, unansweredQuestions } from "./phase3-presentation";
+import { architectureForExplanation, componentMayBeNamed, visibleCheckNote } from "./workspace-evidence";
 
 function RequirementEvidence({ rows }: { rows: ReturnType<typeof requirementEvidence> }) {
   return (
@@ -49,6 +50,8 @@ export function ReportView() {
   const setView = useLabStore((state) => state.setView);
   const reviewUnlocked = useLabStore((state) => state.reviewUnlocked);
   const startScenario = useLabStore((state) => state.startScenario);
+  const architecture = useLabStore((state) => state.architecture);
+  const testedArchitectures = useLabStore((state) => state.testedArchitectures);
   if (!report) {
     return (
       <main className="p-6">
@@ -94,11 +97,20 @@ export function ReportView() {
               {failed.map((result) => (
                 <li key={result.testId}>
                   <p className="font-medium">{result.name}</p>
-                  {result.checks.filter((check) => !check.passed).map((check) => (
-                    <p key={check.label} className="mt-1 text-muted-foreground">
-                      {check.label}: expected {check.expected}, actual {check.actual}. Origin: {check.originLabel ?? "path"}. {check.consequence}
-                    </p>
-                  ))}
+                  {result.checks.filter((check) => !check.passed).map((check) => {
+                    const tested = scenario
+                      ? architectureForExplanation(architecture, testedArchitectures[result.testId], true)
+                      : undefined;
+                    const named = Boolean(scenario && check.originLabel && componentMayBeNamed(result, scenario, tested, check.originLabel));
+                    const note = scenario ? visibleCheckNote(result, check, scenario, tested, false) : check.consequence;
+                    return (
+                      <p key={check.label} className="mt-1 text-muted-foreground">
+                        {check.label}: expected {check.expected}, actual {check.actual}.
+                        {named ? ` Origin: ${check.originLabel}.` : ""}
+                        {note ? ` ${note}` : ""}
+                      </p>
+                    );
+                  })}
                 </li>
               ))}
             </ul>

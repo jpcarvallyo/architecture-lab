@@ -45,6 +45,27 @@ describe("diagram cleanup", () => {
     expect(upperNode?.position.x).toBe(lowerNode?.position.x);
   });
 
+  it("puts components that share a parent on separate rows", () => {
+    let architecture = emptyArchitecture();
+    const client = applyCommand(architecture, { type: "add_component", componentType: "client", position: { x: 10, y: 10 } });
+    architecture = client.architecture;
+    const harness = applyCommand(architecture, { type: "add_component", componentType: "agent-harness", position: { x: 180, y: 10 } });
+    architecture = harness.architecture;
+    const llm = applyCommand(architecture, { type: "add_component", componentType: "llm-provider", position: { x: 360, y: 10 } });
+    architecture = llm.architecture;
+    const tools = applyCommand(architecture, { type: "add_component", componentType: "tool-execution", position: { x: 540, y: 10 } });
+    architecture = tools.architecture;
+    architecture = applyCommand(architecture, { type: "connect_components", sourceId: client.createdId!, targetId: harness.createdId! }).architecture;
+    architecture = applyCommand(architecture, { type: "connect_components", sourceId: harness.createdId!, targetId: llm.createdId! }).architecture;
+    architecture = applyCommand(architecture, { type: "connect_components", sourceId: harness.createdId!, targetId: tools.createdId! }).architecture;
+
+    const cleaned = cleanArchitectureLayout(architecture);
+    const llmNode = cleaned.nodes.find((node) => node.id === llm.createdId);
+    const toolsNode = cleaned.nodes.find((node) => node.id === tools.createdId);
+    expect(llmNode?.position.y).not.toBe(toolsNode?.position.y);
+    expect(cleaned.edges).toEqual(architecture.edges);
+  });
+
   it("returns the same architecture when the diagram is already clean", () => {
     let architecture = emptyArchitecture();
     architecture = applyCommand(architecture, { type: "add_component", componentType: "client", position: CLEANUP_ORIGIN }).architecture;

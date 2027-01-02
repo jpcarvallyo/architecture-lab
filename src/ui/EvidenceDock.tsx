@@ -8,7 +8,7 @@ import type { Scenario } from "../scenarios/types";
 import { useLabStore } from "../store/lab-store";
 import { formatCheckLimit, formatCheckValue, formatP95 } from "./check-format";
 import { visibleSelectedTestName } from "./phase3-presentation";
-import { architectureForExplanation, chartSeries, describeOutcome, displayMetric, NOTHING_TO_TEST, nothingToSimulate, visibleDiagnosticDetail, type EvidenceFreshness } from "./workspace-evidence";
+import { architectureForExplanation, chartDisplayValue, chartSeries, chartUsesSeconds, describeOutcome, displayMetric, NOTHING_TO_TEST, nothingToSimulate, visibleCheckNote, visibleDiagnosticDetail, type EvidenceFreshness } from "./workspace-evidence";
 
 const JUSTIFICATION_FIELDS = [
   ["requirements", "What were the most important requirements?"],
@@ -62,14 +62,29 @@ export function EvidenceDock({
     ?? (store.report ? scenario?.hiddenTests.find((item) => item.id === active?.testId) : undefined);
   const p95Limit = test?.checks.find((check) => check.metric === "p95Ms")?.value;
   const chart = chartSeries(active?.simulation?.timeline ?? [], previous?.simulation?.timeline ?? []);
+  const chartSeconds = chartUsesSeconds([
+    ...chart.map((point) => point.p95Ms),
+    ...chart.flatMap((point) => point.previous === undefined ? [] : [point.previous]),
+  ]);
+  const chartUnit = chartSeconds ? "s" : "ms";
+  const chartData = chart.map((point) => ({
+    t: point.t,
+    p95Ms: chartDisplayValue(point.p95Ms, chartSeconds),
+    previous: point.previous === undefined ? undefined : chartDisplayValue(point.previous, chartSeconds),
+  }));
+  const chartLimit = typeof p95Limit === "number" ? chartDisplayValue(p95Limit, chartSeconds) : undefined;
+  const testedArchitecture = active
+    ? architectureForExplanation(store.architecture, store.testedArchitectures[active.testId], freshness === "current")
+    : undefined;
   const frontend = scenario?.track === "frontend";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 overflow-x-auto border-b border-border px-3 py-2">
+      <div className="flex items-center border-b border-border">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-3 py-2">
         {publicTests.map((item) => {
           const result = store.results.find((entry) => entry.testId === item.id);
-          const state = result ? (result.passed ? "Passed" : "Failed") : "Not run";
+          const state = !result || nothingToSimulate(result) ? "Not run" : result.passed ? "Passed" : "Failed";
           const selected = (store.activeResultId ?? active?.testId) === item.id;
           return (
             <div key={item.id} className="flex shrink-0 items-center gap-1">
@@ -108,7 +123,8 @@ export function EvidenceDock({
             </Button>
           </div>
         ))}
-        <Button size="sm" className="ml-auto shrink-0" data-testid="run-all-public" onClick={() => store.runAllPublicTests()}>
+        </div>
+        <Button size="sm" className="mr-3 shrink-0" data-testid="run-all-public" onClick={() => store.runAllPublicTests()}>
           Run all tests
         </Button>
       </div>
@@ -155,22 +171,34 @@ export function EvidenceDock({
                   </details>
                   <div className="mt-2" data-testid="evidence-chart">
                     <p className="text-xs font-medium">p95 latency</p>
-                    <div className="h-48">
+                    <div className="flex h-56">
+                      <p className="flex w-4 shrink-0 items-center justify-center text-[10px] text-muted-foreground [writing-mode:vertical-rl] rotate-180">
+                        {chartSeconds ? "Latency (s)" : "Latency (ms)"}
+                      </p>
+                      <div className="min-w-0 flex-1">
                       <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={chart} margin={{ top: 18, right: 16, bottom: 8, left: 4 }}>
-                          <XAxis dataKey="t" tick={{ fontSize: 10 }} />
-                          <YAxis tick={{ fontSize: 10 }} width={52} label={{ value: "ms", angle: -90, position: "insideLeft", offset: 8, fontSize: 10 }} />
-                          <ChartTooltip />
+                        <LineChart data={chartData} margin={{ top: 16, right: 28, bottom: 20, left: 0 }}>
+                          <XAxis
+                            dataKey="t"
+                            tick={{ fontSize: 10 }}
+                            label={{ value: "Time (s)", position: "insideBottom", offset: -10, fontSize: 10 }}
+                          />
+                          <YAxis
+                            tick={{ fontSize: 10 }}
+                            width={40}
+                            tickFormatter={(value: number) => chartSeconds ? value.toFixed(1) : String(Math.round(value))}
+                          />
+                          <ChartTooltip formatter={(value) => [`${chartSeconds ? Number(value).toFixed(1) : value} ${chartUnit}`, ""]} />
                           <Legend verticalAlign="top" height={22} wrapperStyle={{ fontSize: 11 }} />
-                          {typeof p95Limit === "number" && (
-                            <ReferenceLine y={p95Limit} stroke="var(--ink-3)" strokeDasharray="4 4" label={{ value: "Limit", position: "insideTopRight", fontSize: 10 }} />
+                          {chartLimit !== undefined && (
+                            <ReferenceLine y={chartLimit} stroke="var(--ink-3)" strokeDasharray="4 4" label={{ value: "Limit", position: "insideTopRight", fontSize: 10 }} />
                           )}
                           {previous && <Line type="monotone" dataKey="previous" name="Previous run" stroke="var(--ink-3)" dot={false} strokeWidth={1} />}
                           <Line type="monotone" dataKey="p95Ms" name="This run" stroke={active.passed ? "var(--foreground)" : "var(--load)"} dot={false} />
                         </LineChart>
                       </ResponsiveContainer>
+                      </div>
                     </div>
-                    <p className="text-center text-[10px] text-muted-foreground">Time (s)</p>
                   </div>
                 </>
               )}
@@ -207,6 +235,7 @@ export function EvidenceDock({
               <tbody>
                 {active.checks.map((check) => {
                   const prior = previous?.checks.find((item) => item.label === check.label);
+                  const note = scenario ? visibleCheckNote(active, check, scenario, testedArchitecture, diagnosisHidden) : null;
                   return (
                     <tr
                       key={check.label}
@@ -215,9 +244,7 @@ export function EvidenceDock({
                     >
                       <td className="py-1 pr-3 break-words">
                         {check.label}
-                        {!check.passed && !diagnosisHidden && (
-                          <p className="mt-1 text-muted-foreground">{check.consequence}</p>
-                        )}
+                        {note && <p className="mt-1 text-muted-foreground">{note}</p>}
                       </td>
                       <td className={`py-1 pr-3 font-mono break-words ${check.passed ? "" : "text-fail"}`}>{formatCheckValue(check)}</td>
                       <td className="whitespace-nowrap py-1 pr-6 font-mono">{formatCheckLimit(check)}</td>

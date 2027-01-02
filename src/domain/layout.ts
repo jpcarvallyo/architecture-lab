@@ -23,8 +23,22 @@ function ranksFor(architecture: Architecture): Map<string, number> {
   return ranks;
 }
 
+function parentsOf(architecture: Architecture): Map<string, string[]> {
+  const parents = new Map(architecture.nodes.map((node) => [node.id, [] as string[]]));
+  for (const edge of architecture.edges) {
+    parents.get(edge.target)?.push(edge.source);
+  }
+  return parents;
+}
+
+function sharesParent(parents: Map<string, string[]>, left: string, right: string): boolean {
+  const leftParents = parents.get(left) ?? [];
+  return (parents.get(right) ?? []).some((parent) => leftParents.includes(parent));
+}
+
 export function cleanedPositions(architecture: Architecture): Map<string, { x: number; y: number }> {
   const ranks = ranksFor(architecture);
+  const parents = parentsOf(architecture);
   const columns = new Map<number, Architecture["nodes"]>();
   for (const node of architecture.nodes) {
     const rank = ranks.get(node.id) ?? 0;
@@ -33,14 +47,27 @@ export function cleanedPositions(architecture: Architecture): Map<string, { x: n
     columns.set(rank, column);
   }
   const positions = new Map<string, { x: number; y: number }>();
-  for (const [rank, nodes] of columns) {
+  const placed: Array<{ id: string; row: number }> = [];
+  const orderedRanks = [...columns.keys()].sort((left, right) => left - right);
+  for (const rank of orderedRanks) {
+    const nodes = columns.get(rank) ?? [];
     const ordered = [...nodes].sort((left, right) => left.position.y - right.position.y || left.position.x - right.position.x || left.label.localeCompare(right.label));
-    ordered.forEach((node, index) => {
+    const usedInColumn = new Set<number>();
+    for (const node of ordered) {
+      let row = 0;
+      while (
+        usedInColumn.has(row)
+        || placed.some((item) => item.row === row && sharesParent(parents, item.id, node.id))
+      ) {
+        row += 1;
+      }
+      usedInColumn.add(row);
+      placed.push({ id: node.id, row });
       positions.set(node.id, {
         x: CLEANUP_ORIGIN.x + rank * CLEANUP_COLUMN,
-        y: CLEANUP_ORIGIN.y + index * CLEANUP_ROW,
+        y: CLEANUP_ORIGIN.y + row * CLEANUP_ROW,
       });
-    });
+    }
   }
   return positions;
 }
