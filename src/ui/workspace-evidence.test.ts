@@ -39,6 +39,22 @@ function fixture(name: string): Architecture {
   return architecture;
 }
 
+function campaignDesign(tokenBudget?: number): Architecture {
+  const architecture = emptyArchitecture();
+  const client = { ...createNode("client", { x: 40, y: 80 }), id: "client" };
+  const harness = { ...createNode("agent-harness", { x: 260, y: 80 }), id: "harness" };
+  const llm = { ...createNode("llm-provider", { x: 500, y: 80 }), id: "llm" };
+  const tools = { ...createNode("tool-execution", { x: 500, y: 240 }), id: "tools" };
+  if (tokenBudget !== undefined) harness.config.tokenBudget = tokenBudget;
+  architecture.nodes.push(client, harness, llm, tools);
+  architecture.edges.push(
+    { id: "e1", source: "client", target: "harness", kind: "sync", label: "", boundary: "none" },
+    { id: "e2", source: "harness", target: "llm", kind: "sync", label: "", boundary: "none" },
+    { id: "e3", source: "harness", target: "tools", kind: "sync", label: "", boundary: "none" },
+  );
+  return architecture;
+}
+
 function publicOutcome(scenarioId: string, architecture: Architecture, testId: string) {
   const scenario = getScenario(scenarioId);
   if (!scenario) throw new Error(scenarioId);
@@ -408,6 +424,50 @@ describe("describeOutcome", () => {
       expect(verdict.text, testId).toContain(sentence);
       expect(verdict.text, testId).not.toMatch(/Altered executions|limit 0|Duplicate publishes|Unauthorized executions/);
     }
+  });
+
+  it("leads a campaign budget failure with the measured finished runs", () => {
+    const campaign = getScenario("campaign-generation");
+    if (!campaign) throw new Error("campaign-generation");
+    const architecture = campaignDesign();
+    const normal = publicOutcome("campaign-generation", architecture, "cg-normal").outcome;
+    const described = describeOutcome(normal, campaign, false, architecture);
+    expect(normal.simulation?.notes).toContain("Token budget was exhausted, so additional agent runs were refused.");
+    expect(normal.simulation?.nodes.every((node) => node.health !== "saturated" && node.health !== "unavailable")).toBe(true);
+    expect(described.body.startsWith("The Agent harness ran out of tokens, so only about 11 of 80 runs finished. The components weren't overloaded.")).toBe(true);
+
+    const raised = campaignDesign(140000);
+    const raisedNormal = publicOutcome("campaign-generation", raised, "cg-normal").outcome;
+    const raisedPeak = publicOutcome("campaign-generation", raised, "cg-peak").outcome;
+    expect(raisedNormal.simulation?.notes ?? []).not.toContain("Token budget was exhausted, so additional agent runs were refused.");
+    expect(describeOutcome(raisedNormal, campaign, false, raised).body).not.toMatch(/ran out of tokens|token budget ran out|weren't overloaded/i);
+    expect(raisedPeak.simulation?.notes).toContain("Token budget was exhausted, so additional agent runs were refused.");
+    expect(describeOutcome(raisedPeak, campaign, false, raised).body.startsWith("The Agent harness ran out of tokens, so only about 80 of 160 runs finished. The components weren't overloaded.")).toBe(true);
+
+    const unlimited = campaignDesign(0);
+    const unlimitedNormal = publicOutcome("campaign-generation", unlimited, "cg-normal").outcome;
+    expect(unlimitedNormal.simulation?.notes ?? []).not.toContain("Token budget was exhausted, so additional agent runs were refused.");
+    expect(describeOutcome(unlimitedNormal, campaign, false, unlimited).body).not.toMatch(/ran out of tokens|token budget ran out|weren't overloaded/i);
+
+    const locked = describeOutcome(normal, campaign, true, architecture);
+    expect(locked.body).not.toMatch(/ran out of tokens|weren't overloaded/i);
+
+    const duplicate = describeOutcome(publicOutcome("campaign-generation", architecture, "cg-f3").outcome, campaign, false, architecture);
+    expect(duplicate.body).toBe("The campaign was published twice.");
+    expect(duplicate.body).not.toMatch(/ran out of tokens|weren't overloaded/i);
+
+    const tight = campaignDesign();
+    const harness = tight.nodes.find((node) => node.id === "harness");
+    if (!harness) throw new Error("harness");
+    harness.config.replicas = 1;
+    harness.config.capacityPerReplica = 1;
+    harness.config.maxConcurrency = 1;
+    const tightNormal = publicOutcome("campaign-generation", tight, "cg-normal").outcome;
+    expect(tightNormal.simulation?.notes).toContain("Token budget was exhausted, so additional agent runs were refused.");
+    expect(tightNormal.simulation?.nodes.some((node) => node.health === "saturated" || node.health === "unavailable")).toBe(true);
+    const tightBody = describeOutcome(tightNormal, campaign, false, tight).body;
+    expect(tightBody.startsWith("The Agent harness ran out of tokens, so only about ")).toBe(true);
+    expect(tightBody).not.toContain("The components weren't overloaded.");
   });
 
   it("asks for a Client when the canvas has components but no traffic source", () => {

@@ -151,6 +151,46 @@ describe("does this design make sense", () => {
     expect(reply).not.toContain("1600/s");
   });
 
+  it("explains a campaign token-budget failure and hides it while the interview is locked", () => {
+    const campaign = getScenario("campaign-generation");
+    if (!campaign) throw new Error("campaign-generation");
+    const architecture = emptyArchitecture();
+    architecture.nodes.push(
+      { ...createNode("client", { x: 40, y: 80 }), id: "client" },
+      { ...createNode("agent-harness", { x: 260, y: 80 }), id: "harness" },
+      { ...createNode("llm-provider", { x: 500, y: 80 }), id: "llm" },
+      { ...createNode("tool-execution", { x: 500, y: 240 }), id: "tools" },
+    );
+    architecture.edges.push(
+      { id: "e1", source: "client", target: "harness", kind: "sync", label: "", boundary: "none" },
+      { id: "e2", source: "harness", target: "llm", kind: "sync", label: "", boundary: "none" },
+      { id: "e3", source: "harness", target: "tools", kind: "sync", label: "", boundary: "none" },
+    );
+    const test = campaign.publicTests.find((item) => item.id === "cg-normal");
+    if (!test) throw new Error("cg-normal");
+    const outcome = evaluateScenarioTest(campaign, architecture, test, 42);
+    const open = runOfflineAssistant({
+      message: "does this design make sense?",
+      architecture,
+      scenario: campaign,
+      mode: "guided",
+      results: [outcome],
+      testedArchitecture: architecture,
+    }).reply;
+    expect(open).toContain("The Agent harness ran out of tokens, so only about 11 of 80 runs finished. The components weren't overloaded.");
+
+    const locked = runOfflineAssistant({
+      message: "does this design make sense?",
+      architecture,
+      scenario: campaign,
+      mode: "interview",
+      reviewUnlocked: false,
+      results: [outcome],
+      testedArchitecture: architecture,
+    }).reply;
+    expect(locked).not.toMatch(/ran out of tokens|weren't overloaded/i);
+  });
+
   it("keeps the interview refusal for does this design make sense", () => {
     const reply = runOfflineAssistant({
       message: "does this design make sense?",

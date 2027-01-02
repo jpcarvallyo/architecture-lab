@@ -225,6 +225,46 @@ export function plainCampaignFailure(check: CheckOutcome): string | null {
   return metric && PLAIN_FAILURES[metric] ? PLAIN_FAILURES[metric]! : null;
 }
 
+const BUDGET_NOTE = "Token budget was exhausted";
+const BUDGET_TYPES = new Set(["agent-harness", "agent-orchestrator", "specialized-agent", "token-budget"]);
+
+function workflowFailed(check: CheckOutcome): boolean {
+  return !check.passed && plainCampaignFailure(check) !== null;
+}
+
+function testedWorkload(scenario: Scenario, outcome: TestOutcome) {
+  const test = testsFor(scenario, outcome).find((item) => item.id === outcome.testId);
+  return { ...scenario.baseWorkload, ...(test?.workload ?? {}) };
+}
+
+function componentsOverCapacityOrDown(outcome: TestOutcome): boolean {
+  return (outcome.simulation?.nodes ?? []).some((node) => node.health === "saturated" || node.health === "unavailable");
+}
+
+export function tokenBudgetExplanation(
+  outcome: TestOutcome,
+  scenario: Scenario,
+  architecture: Architecture | undefined,
+  hideDiagnosis: boolean,
+): string | null {
+  const simulation = outcome.simulation;
+  if (hideDiagnosis || outcome.passed || !simulation) return null;
+  if (!simulation.notes.some((note) => note.includes(BUDGET_NOTE))) return null;
+  if (outcome.checks.some(workflowFailed)) return null;
+
+  const finished = Math.round(simulation.throughput * simulation.durationSec);
+  const workload = testedWorkload(scenario, outcome);
+  const runsPerSec = workload.agentRunsPerSec > 0 ? workload.agentRunsPerSec : workload.arrivalRps;
+  const total = Math.round(runsPerSec * workload.durationSec);
+  const budgeted = (architecture?.nodes ?? []).filter((node) => BUDGET_TYPES.has(node.type) && node.config.tokenBudget > 0);
+  const lead = budgeted.length === 1
+    ? `The ${budgeted[0]!.label} ran out of tokens`
+    : "The token budget ran out";
+  const sentences = [`${lead}, so only about ${finished} of ${total} runs finished.`];
+  if (!componentsOverCapacityOrDown(outcome)) sentences.push("The components weren't overloaded.");
+  return sentences.join(" ");
+}
+
 function failureCause(outcome: TestOutcome, scenario: Scenario, architecture: Architecture | undefined): string {
   const failed = outcome.checks.filter((check) => !check.passed);
   const originLabel = failed.find((check) => check.originLabel)?.originLabel ?? null;
@@ -283,16 +323,19 @@ export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDi
     };
   }
 
+  const budget = tokenBudgetExplanation(outcome, scenario, architecture, hideDiagnosis);
   const failedArchitecture = outcome.checks.find((check) => !check.passed && architectureCheck(scenario, outcome, check));
   if (failedArchitecture) {
     const recovery = outcome.simulation.recoverySec === Number.POSITIVE_INFINITY ? " Recovery never completed." : "";
+    const brief = `${formatCheckBrief(failedArchitecture)}${recovery}`;
     return {
       heading,
-      body: `${formatCheckBrief(failedArchitecture)}${recovery}`,
+      body: budget ? `${budget} ${brief}` : brief,
     };
   }
 
-  return { heading, body: failureCause(outcome, scenario, architecture) };
+  const cause = failureCause(outcome, scenario, architecture);
+  return { heading, body: budget ? `${budget} ${cause}` : cause };
 }
 
 function coveringTests(requirementId: string, publicTests: ScenarioTest[]): ScenarioTest[] {

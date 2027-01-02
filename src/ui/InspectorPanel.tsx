@@ -48,7 +48,7 @@ const FIELD_LABELS: Record<keyof ComponentConfig, string> = {
   idempotencyEnabled: "Idempotency enabled",
   checkpointEnabled: "Checkpoint enabled",
   fairScheduling: "Fair scheduling",
-  tokenBudget: "Token budget",
+  tokenBudget: "Token budget (tokens per 10 s)",
   falsePositiveRate: "False positive rate",
   falseNegativeRate: "False negative rate",
   subscriptionMode: "Subscription mode",
@@ -152,6 +152,7 @@ export function InspectorPanel({
                   });
                 }}
               />
+              {field === "tokenBudget" ? <span className="mt-1 block text-muted-foreground">0 means no limit</span> : null}
             </label>
           ))}
           <label className="block text-xs">Trust zone
