@@ -185,8 +185,8 @@ describe("Phase 1 remediation", () => {
     const worker = workerGraph.nodes.find((node) => node.type === "worker");
     if (!worker) throw new Error("worker");
 
-    expect(planCandidateMutation("Should I set 4 replicas?", workerGraph, "interview").kind).toBe("clarify");
-    expect(planCandidateMutation("Don't set 4 replicas on Background worker", workerGraph, "interview").kind).toBe("clarify");
+    expect(planCandidateMutation("Should I set 4 replicas?", workerGraph, "interview").kind).toBe("none");
+    expect(planCandidateMutation("Don't set 4 replicas on Background worker", workerGraph, "interview").kind).toBe("none");
     expect(planCandidateMutation("set 4 replicas", workerGraph, "interview").kind).toBe("clarify");
     expect(workerGraph.nodes.find((node) => node.id === worker.id)?.config.replicas).toBe(worker.config.replicas);
 
@@ -237,7 +237,7 @@ describe("Phase 1 remediation", () => {
     });
 
     expect(planCandidateMutation("Connect Message queue and Background worker", architecture, "interview").kind).toBe("clarify");
-    expect(planCandidateMutation("Should I connect Message queue to Background worker?", architecture, "interview").kind).toBe("clarify");
+    expect(planCandidateMutation("Should I connect Message queue to Background worker?", architecture, "interview").kind).toBe("none");
   });
 
   it("runs only an exact positive simulation request and clarifies the rest", () => {

@@ -1,4 +1,4 @@
-import { CATALOG, isComponentType } from "../domain/catalog";
+import { CATALOG, catalogEntry, isComponentType } from "../domain/catalog";
 import type { Architecture, ArchitectureNode, ComponentType } from "../domain/types";
 import type { InterviewMode } from "../domain/types";
 import { createId } from "../domain/ids";
@@ -78,14 +78,18 @@ export function operationsMatch(expected: AuthorizedOperation[], actual: Authori
 }
 
 function commandText(message: string): string {
-  return message.trim().replace(/[.!]+$/g, "").trim();
+  return message.trim().replace(/^please,?\s+/i, "").replace(/[.!]+$/g, "").trim();
 }
 
-function uncertainIntent(message: string): boolean {
+export function questionOrNegation(message: string): boolean {
   const text = commandText(message);
   return /[?]/.test(text)
     || /^(should|can|could|would|may|is|are|do|does|did|will|what|why|how)\b/i.test(text)
     || /\b(don't|do not|dont|never|not)\b/i.test(text);
+}
+
+function uncertainIntent(message: string): boolean {
+  return questionOrNegation(message);
 }
 
 function unsupportedInstruction(message: string): boolean {
@@ -118,8 +122,24 @@ function resolveExactNode(architecture: Architecture, phrase: string): Architect
   return null;
 }
 
+function clarify(reply: string): CandidatePlan {
+  return { kind: "clarify", reply };
+}
+
 function clarifyMutation(): CandidatePlan {
-  return { kind: "clarify", reply: "Say one complete change with an exact component, target, and setting. I will not infer the rest." };
+  return clarify("Say one complete change with an exact component, target, and setting. I will not infer the rest.");
+}
+
+function directlyConnected(architecture: Architecture, leftId: string, rightId: string): boolean {
+  return architecture.edges.some((edge) =>
+    (edge.source === leftId && edge.target === rightId) || (edge.source === rightId && edge.target === leftId),
+  );
+}
+
+function replicaCount(raw: string): number | "range" {
+  const count = Number(raw);
+  if (!Number.isInteger(count) || count < 1 || count > 500) return "range";
+  return count;
 }
 
 function looksLikeMutation(message: string): boolean {
@@ -131,40 +151,59 @@ export function planCandidateMutation(message: string, architecture: Architectur
   const text = commandText(message);
   const mutationLike = looksLikeMutation(text) || /^add\b/i.test(text) || /\b(replica|connect|remove|delete)\b/i.test(text);
   if (!mutationLike) return { kind: "none" };
-  if (uncertainIntent(text)) {
-    return { kind: "clarify", reply: "That request is a question or a negation. Say the exact change if you want me to apply it." };
-  }
+  if (uncertainIntent(message)) return { kind: "none" };
 
   const betweenAdd = text.match(/^add(?:\s+(?:a|an))?\s+(.+?)\s+between\s+(.+?)\s+and\s+(.+)$/i);
   const plainAdd = text.match(/^add(?:\s+(?:a|an))?\s+(.+)$/i);
   if (/^add\b/i.test(text)) {
     const componentPhrase = betweenAdd?.[1] ?? plainAdd?.[1] ?? "";
     const type = exactComponentType(componentPhrase);
-    if (!type || !isComponentType(type)) return clarifyMutation();
+    if (!type || !isComponentType(type)) {
+      return clarify('The component type was missing or not exact. Use "Add <component>".');
+    }
+    const label = catalogEntry(type).label;
     const calls: MutationToolCall[] = [{ name: "add_component", args: { componentType: type } }];
+    let reply = `Added ${label}. I did not change anything you did not ask for.`;
     if (betweenAdd) {
-      const left = resolveExactNode(architecture, betweenAdd[2] ?? "");
-      const right = resolveExactNode(architecture, betweenAdd[3] ?? "");
-      if (!left || left === "ambiguous" || !right || right === "ambiguous") return clarifyMutation();
-      calls.push({ name: "connect_components", args: { sourceId: left.id, targetId: "$created", kind: "async" } });
-      calls.push({ name: "connect_components", args: { sourceId: "$created", targetId: right.id, kind: "async" } });
+      const leftName = betweenAdd[2] ?? "";
+      const rightName = betweenAdd[3] ?? "";
+      const left = resolveExactNode(architecture, leftName);
+      const right = resolveExactNode(architecture, rightName);
+      if (!left || left === "ambiguous" || !right || right === "ambiguous") {
+        return clarify('Both existing components were not named exactly. Use "Add <component> between <component> and <component>".');
+      }
+      calls.push({ name: "connect_components", args: { sourceId: left.id, targetId: "$created", kind: "sync" } });
+      calls.push({ name: "connect_components", args: { sourceId: "$created", targetId: right.id, kind: "sync" } });
+      reply = `Added ${label} between ${left.label} and ${right.label} using sync connections, the same default as the Connect button.`;
+      if (directlyConnected(architecture, left.id, right.id)) {
+        reply += ` ${left.label} and ${right.label} were already connected directly, so that connection was kept.`;
+      }
     } else if (!plainAdd) {
-      return clarifyMutation();
+      return clarify('The component to add was missing. Use "Add <component>".');
     }
     return {
       kind: "mutate",
       calls,
       operations: calls.map(operationFromCall),
-      reply: `Added ${type}. I did not change anything you did not ask for.`,
+      reply,
     };
   }
 
-  const replica = text.match(/^set\s+([1-9]\d*)\s+replicas\s+on\s+(.+)$/i);
+  const replicaOn = text.match(/^set\s+(\d+)\s+replicas\s+on\s+(.+)$/i);
+  const replicaTo = text.match(/^set\s+(.+?)\s+to\s+(\d+)\s+replicas$/i);
+  const replicaNamed = text.match(/^set\s+(.+?)\s+replicas\s+to\s+(\d+)$/i);
   if (/^set\b/i.test(text) || /\breplicas\b/i.test(text)) {
-    if (!replica) return clarifyMutation();
-    const count = Number(replica[1]);
-    const target = resolveExactNode(architecture, replica[2] ?? "");
-    if (!target || target === "ambiguous") return clarifyMutation();
+    const countRaw = replicaOn?.[1] ?? replicaTo?.[2] ?? replicaNamed?.[2];
+    const targetPhrase = replicaOn?.[2] ?? replicaTo?.[1] ?? replicaNamed?.[1];
+    if (!countRaw || !targetPhrase) {
+      return clarify('The replica count or component was missing. Use "Set 4 replicas on <component>".');
+    }
+    const count = replicaCount(countRaw);
+    if (count === "range") return clarify("Replicas can be 1 to 500.");
+    const target = resolveExactNode(architecture, targetPhrase);
+    if (!target || target === "ambiguous") {
+      return clarify('The component was missing or not exact. Use "Set 4 replicas on <component>".');
+    }
     const call: MutationToolCall = { name: "update_component", args: { nodeId: target.id, replicas: count } };
     return {
       kind: "mutate",
@@ -176,28 +215,31 @@ export function planCandidateMutation(message: string, architecture: Architectur
 
   if (/^connect\b/i.test(text)) {
     const directed = text.match(/^connect\s+(.+?)\s+to\s+(.+)$/i);
-    if (!directed) return clarifyMutation();
+    if (!directed) return clarify('The connection direction was missing. Use "Connect <component> to <component>".');
     const source = resolveExactNode(architecture, directed[1] ?? "");
     const target = resolveExactNode(architecture, directed[2] ?? "");
     if (!source || source === "ambiguous" || !target || target === "ambiguous" || source.id === target.id) {
-      return clarifyMutation();
+      return clarify('Both components were not named exactly. Use "Connect <component> to <component>".');
     }
+    const kind = /\basync\b/i.test(text) ? "async" : "sync";
     const call: MutationToolCall = {
       name: "connect_components",
-      args: { sourceId: source.id, targetId: target.id, kind: /\basync\b/i.test(text) ? "async" : "sync" },
+      args: { sourceId: source.id, targetId: target.id, kind },
     };
     return {
       kind: "mutate",
       calls: [call],
       operations: [operationFromCall(call)],
-      reply: `Connected ${source.label} to ${target.label}.`,
+      reply: `Connected ${source.label} to ${target.label} with a ${kind} connection.`,
     };
   }
 
   const removal = text.match(/^(?:remove|delete)\s+(.+)$/i);
   if (removal) {
     const target = resolveExactNode(architecture, removal[1] ?? "");
-    if (!target || target === "ambiguous") return clarifyMutation();
+    if (!target || target === "ambiguous") {
+      return clarify('The component to remove was missing or not exact. Use "Remove <component>".');
+    }
     const call: MutationToolCall = { name: "remove_component", args: { nodeId: target.id } };
     return {
       kind: "mutate",

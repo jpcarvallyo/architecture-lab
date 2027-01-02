@@ -289,7 +289,7 @@ function applyMutations(session: ToolSession, calls: MutationToolCall[], source:
     const applied = applyCommand(architecture, command);
     if (!applied.ok) return reject(session, "invalid", applied.error ?? "Command failed");
     architecture = applied.architecture;
-    if (applied.createdId) createdId = applied.createdId;
+    if (call.name === "add_component" && applied.createdId) createdId = applied.createdId;
   }
   if (architecture === session.architecture) return { ok: true, session, result: { mutated: false } };
   return { ok: true, session: commitGraphChange(session, architecture, source), result: { mutated: true } };

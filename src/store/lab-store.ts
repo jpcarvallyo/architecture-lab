@@ -7,6 +7,7 @@ import { GENERIC_ASSISTANT_REPLY, runOfflineAssistant } from "../ai/assistant";
 import {
   createCandidateAuthorization,
   planCandidateMutation,
+  questionOrNegation,
 } from "../ai/authorization";
 import { executeToolBatch, type ToolSession } from "../ai/tool-executor";
 import { suggestedPrompts } from "../domain/activity";
@@ -686,12 +687,16 @@ export const useLabStore = create<LabState>((set, get) => ({
         });
         finish(planned.reply);
       } else {
-        finish(executed.error);
+        finish(/replica/i.test(executed.error) || /<=\s*500|>=\s*1/.test(executed.error) ? "Replicas can be 1 to 500." : executed.error);
       }
       return;
     }
-    if (interviewLocked && (isExplicitMutation(message) || /\b(connect|remove|delete)\b/i.test(message))) {
-      finish("Say one complete change with an exact component, target, and setting. I will not infer the rest.");
+    if (
+      interviewLocked
+      && !questionOrNegation(message)
+      && (isExplicitMutation(message) || /\b(connect|remove|delete)\b/i.test(message))
+    ) {
+      finish('The change was not exact. Use "Add <component>", "Connect <component> to <component>", "Remove <component>", or "Set 4 replicas on <component>".');
       return;
     }
 
@@ -743,7 +748,11 @@ export const useLabStore = create<LabState>((set, get) => ({
     const interviewAdvice = interviewLocked && (requestsAssistance(message) || interviewMustNotAdvise(message));
     let reply = offline.reply;
     const changed = offline.architecture.revision !== state.architecture.revision;
-    if (changed) {
+    if (changed && questionOrNegation(message)) {
+      reply = interviewLocked
+        ? interviewAssistanceReply(scenario)
+        : GENERIC_ASSISTANT_REPLY;
+    } else if (changed) {
       const current = get();
       if (sessionMatches(current, origin) && current.architecture.revision === state.architecture.revision) {
         set({

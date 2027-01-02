@@ -15,7 +15,7 @@ export const mutationToolSchema = z.discriminatedUnion("name", [
     name: z.literal("update_component"),
     args: z.object({
       nodeId: z.string().min(1),
-      replicas: z.number().int().min(0).max(500).optional(),
+      replicas: z.number().int().min(1).max(500).optional(),
       label: z.string().min(1).max(80).optional(),
     }).strict(),
   }),
@@ -62,7 +62,11 @@ export const READ_TOOL_NAMES = [
 
 export function parseArchitectureTool(raw: unknown): { ok: true; call: ArchitectureToolCall } | { ok: false; error: string } {
   const parsed = architectureToolSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid tool call" };
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    if (issue?.path.includes("replicas")) return { ok: false, error: "Replicas can be 1 to 500." };
+    return { ok: false, error: issue?.message ?? "Invalid tool call" };
+  }
   return { ok: true, call: parsed.data };
 }
 
