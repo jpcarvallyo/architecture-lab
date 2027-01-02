@@ -48,7 +48,7 @@ describe("scenario evaluation", () => {
 
     const strongWorker = weak.nodes.find((node) => node.type === "worker");
     if (!strongWorker) throw new Error("worker");
-    const scaled = applyCommand(weak, { type: "update_component", nodeId: strongWorker.id, config: { replicas: 8, capacityPerReplica: 200, maxConcurrency: 1600 } });
+    const scaled = applyCommand(weak, { type: "update_component", nodeId: strongWorker.id, config: { replicas: 12, capacityPerReplica: 200, maxConcurrency: 2400 } });
     if (!scaled.ok) throw new Error(scaled.error);
     const passed = evaluateScenarioTest(scenario, scaled.architecture, peak, 3);
     expect(passed.passed).toBe(true);
@@ -59,12 +59,12 @@ describe("scenario evaluation", () => {
     if (!scenario) throw new Error("missing scenario");
     const test = scenario.publicTests.find((item) => item.id === "cg-f2");
     if (!test) throw new Error("missing f2");
-    const bare = graph(["agent-harness", "tool-execution"], [[0, 1]]);
+    const bare = graph(["client", "agent-harness", "tool-execution"], [[0, 1], [1, 2]]);
     expect(evaluateScenarioTest(scenario, bare, test, 4).passed).toBe(false);
 
     let safe = graph(
-      ["message-queue", "workflow-engine", "checkpoint-store", "idempotency-store", "approval-gate", "rbac-service", "tool-execution"],
-      [[0, 1], [1, 2], [1, 4], [4, 5], [5, 6], [6, 3]],
+      ["client", "message-queue", "workflow-engine", "checkpoint-store", "idempotency-store", "approval-gate", "rbac-service", "tool-execution"],
+      [[0, 1], [1, 2], [2, 3], [2, 5], [5, 6], [6, 7], [7, 4]],
     );
     const rbac = safe.nodes.find((node) => node.type === "rbac-service");
     if (!rbac) throw new Error("rbac");

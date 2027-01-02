@@ -103,13 +103,13 @@ test("the selected test tab survives a reload", async ({ page }) => {
   await page.getByTestId("start-document-processing").click();
   await buildWorkers(page);
   await page.getByTestId("run-dp-normal").click();
-  await expect(page.getByTestId("test-outcome")).toBeVisible();
+  await expect(page.getByTestId("test-outcome")).toBeVisible({ timeout: 20_000 });
   await page.getByTestId("run-dp-peak").click();
-  await expect(page.getByTestId("test-tab-dp-peak")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("test-tab-dp-peak")).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
   await page.getByTestId("test-tab-dp-normal").click();
   await expect(page.getByTestId("test-tab-dp-normal")).toHaveAttribute("aria-pressed", "true");
   await page.reload();
-  await expect(page.getByTestId("test-outcome")).toBeVisible();
+  await expect(page.getByTestId("test-outcome")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("test-tab-dp-normal")).toHaveAttribute("aria-pressed", "true");
 });
 

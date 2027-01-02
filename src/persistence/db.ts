@@ -16,6 +16,8 @@ export interface AttemptRecord {
   conversation: Array<{ role: "user" | "assistant"; text: string }>;
   activity?: ActivityEntry[];
   results: TestOutcome[];
+  evidenceKeys?: Record<string, string>;
+  testedArchitectures?: Record<string, Architecture>;
   activeResultId?: string | null;
   justification: Justification | null;
   report: GradeReport | null;

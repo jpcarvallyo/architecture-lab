@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLabStore } from "../store/lab-store";
@@ -24,6 +24,8 @@ export function CompanionPanel({
 }) {
   const store = useLabStore();
   const modelReplies = store.modelOptIn && modelConfigured;
+  const [changesOpen, setChangesOpen] = useState(false);
+  const changeCount = store.activity.length;
 
   return (
     <div className="flex h-full min-h-0 flex-col p-3">
@@ -65,14 +67,27 @@ export function CompanionPanel({
             {turn.text}
           </div>
         ))}
-        {store.activity.map((entry) => (
-          <div key={entry.id} className="font-mono text-xs leading-5 text-muted-foreground" data-testid="activity-entry">
-            <p>
-              {entry.summary} · rev {entry.revision} · {entry.source === "assistant" ? "Assistant" : "You"}
-              {entry.lines.length > 0 ? ` · ${entry.lines.map((line) => line.text).join(" · ")}` : ""}
-            </p>
+        {changeCount > 0 && (
+          <div>
+            <button
+              type="button"
+              className="text-xs text-muted-foreground"
+              aria-expanded={changesOpen}
+              data-testid="activity-summary"
+              onClick={() => setChangesOpen((open) => !open)}
+            >
+              {changeCount} {changeCount === 1 ? "change" : "changes"}
+            </button>
+            {changesOpen && store.activity.map((entry) => (
+              <div key={entry.id} className="font-mono text-xs leading-5 text-muted-foreground" data-testid="activity-entry">
+                <p>
+                  {entry.summary} · rev {entry.revision} · {entry.source === "assistant" ? "Assistant" : "You"}
+                  {entry.lines.length > 0 ? ` · ${entry.lines.map((line) => line.text).join(" · ")}` : ""}
+                </p>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
         <div ref={conversationEnd} />
       </div>
       <div className="mt-2 flex flex-wrap gap-1" data-testid="suggested-prompts">

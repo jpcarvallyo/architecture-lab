@@ -25,12 +25,12 @@ export function StaleSubmitDialog({
         <DialogHeader>
           <DialogTitle>Public results are out of date</DialogTitle>
           <DialogDescription>
-            The design changed after the last public run, or a result no longer has its snapshot. Run the tests again, or submit the current results as they are.
+            The design changed after the last public run, or a saved result is missing its engine identity. Submission reruns the public tests for the current design before grading.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" data-testid="submit-as-is" onClick={onSubmitAsIs}>
-            Submit as is
+            Submit after rerun
           </Button>
           <Button data-testid="submit-run-then-submit" onClick={onRunThenSubmit}>
             Run all tests, then submit

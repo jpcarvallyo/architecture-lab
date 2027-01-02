@@ -109,7 +109,7 @@ function CanvasInner() {
   const latest = activity.at(-1);
   const selected = architecture.nodes.find((node) => node.id === selectedNodeId) ?? null;
   const selectedEdge = architecture.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
-  const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
+  const sample = active?.simulation?.nodes.find((node) => node.nodeId === selected?.id);
 
   const closeInspector = useCallback(() => {
     const nodeId = useLabStore.getState().selectedNodeId;
@@ -125,7 +125,7 @@ function CanvasInner() {
   const nodes: LabFlowNode[] = useMemo(
     () =>
       architecture.nodes.map((node) => {
-        const nodeSample = active?.simulation.nodes.find((item) => item.nodeId === node.id);
+        const nodeSample = active?.simulation?.nodes.find((item) => item.nodeId === node.id);
         const mark = latest?.newNodeIds.includes(node.id) ? "new" : latest?.changedNodeIds.includes(node.id) ? "changed" : undefined;
         const data: LabNodeData = {
           label: node.label,
@@ -227,13 +227,18 @@ function CanvasInner() {
         >
           <Background gap={22} size={1} color="color-mix(in oklch, var(--foreground) 12%, transparent)" />
         </ReactFlow>
+        {nodeCount === 0 && (
+          <p className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center text-sm text-muted-foreground">
+            Add a Client to start
+          </p>
+        )}
       </div>
       {desktop && (selected || selectedEdge) && (
         <div className="w-[296px] shrink-0 overflow-auto border-l border-border bg-panel p-2">
           <InspectorPanel node={selected} edge={selected ? null : selectedEdge} sample={sample} diagnosisHidden={diagnosisHidden} onClose={closeInspector} />
         </div>
       )}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2">
+      <div className={`pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-2 ${desktop && (selected || selectedEdge) ? "max-w-[calc(100%-296px-1.5rem)]" : "max-w-[calc(100%-1.5rem)]"}`}>
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-md border border-border bg-panel p-1">
           <AddComponentDialog />
           <Button
@@ -266,9 +271,11 @@ function CanvasInner() {
             Clean up
           </Button>
         </div>
-        <span className={`pointer-events-auto truncate text-xs ${notice ? "text-load" : "text-muted-foreground"}`} data-testid="connect-notice">
-          {notice ?? "Drag a handle onto another component to connect."}
-        </span>
+        {(notice || (nodeCount >= 2 && edgeCount === 0 && !selected && !selectedEdge)) && (
+          <span className={`pointer-events-auto max-w-full text-xs ${notice ? "whitespace-normal text-load" : "truncate text-muted-foreground"}`} data-testid="connect-notice">
+            {notice ?? "Drag a handle onto another component to connect."}
+          </span>
+        )}
       </div>
     </div>
   );

@@ -55,9 +55,11 @@ test("a pending model reply does not overwrite a newer graph change", async ({ p
   companion.release();
   await expect(page.getByTestId("assistant-panel")).toContainText("Which requirement does this placement serve?");
   await expect(page.getByTestId("node-Background worker")).toBeVisible();
+  await page.getByTestId("activity-summary").click();
   await expect(page.getByTestId("activity-entry")).toContainText("Added Background worker");
   await page.reload();
   await expect(page.getByTestId("node-Background worker")).toBeVisible();
+  await page.getByTestId("activity-summary").click();
   await expect(page.getByTestId("activity-entry")).toContainText("Added Background worker");
   await expect(page.getByTestId("assistant-panel")).toContainText("Which requirement does this placement serve?");
 });
@@ -111,7 +113,9 @@ test("a stale reply does not enter a later attempt or unlock the interview", asy
   await page.getByTestId("assistant-input").fill("Describe the current graph");
   await page.getByRole("button", { name: "Send" }).click();
   await companion.waitForRequests(1);
+  await page.getByRole("button", { name: "More" }).click();
   await page.getByTestId("abandon-to-tutor").click();
+  await page.getByTestId("confirm-abandon").click();
   await expect(page.getByTestId("session-mode")).toHaveText("tutor");
   const settled = page.waitForResponse((response) => response.url().includes("/api/companion") && response.request().method() === "POST");
   companion.release();

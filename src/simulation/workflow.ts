@@ -72,7 +72,7 @@ export interface WorkflowReport {
   notes: string[];
 }
 
-interface Protections {
+export interface WorkflowProtections {
   checkpoints: boolean;
   lease: boolean;
   boundedRetry: boolean;
@@ -130,7 +130,7 @@ export function transition(operation: Operation, to: WorkflowState, at: number, 
   operation.state = to;
 }
 
-export function inspectProtections(architecture: Architecture): Protections {
+export function inspectProtections(architecture: Architecture): WorkflowProtections {
   const queue = nodesOfType(architecture, "message-queue")[0] ?? nodesOfType(architecture, "event-stream")[0];
   const approval = nodesOfType(architecture, "approval-gate")[0];
   const rbac = nodesOfType(architecture, "rbac-service")[0];
@@ -174,7 +174,7 @@ function createOperation(seed: number): Operation {
   };
 }
 
-function advanceToExecuting(operation: Operation, protections: Protections, trace: WorkflowEvent[], now: number): void {
+function advanceToExecuting(operation: Operation, protections: WorkflowProtections, trace: WorkflowEvent[], now: number): void {
   transition(operation, "RUNNING", now, "Worker claimed the operation.", trace);
   if (protections.approval) {
     transition(operation, "AWAITING_APPROVAL", now + 1, "Publish is waiting for human approval.", trace);
@@ -191,7 +191,7 @@ function advanceToExecuting(operation: Operation, protections: Protections, trac
   operation.leaseExpiresAt = now + 8;
 }
 
-function authorize(operation: Operation, protections: Protections, now: number): string | null {
+function authorize(operation: Operation, protections: WorkflowProtections, now: number): string | null {
   if (!operation.privileged) return null;
   if (!protections.executionTimeAuth || !protections.rbac) return "privileged publish executed without an authorization check";
   if (!protections.tenantScoped) return "authorization was not tenant-scoped";
@@ -208,7 +208,7 @@ function authorize(operation: Operation, protections: Protections, now: number):
   return null;
 }
 
-function applyEffect(ledger: ExternalLedger, operation: Operation, protections: Protections): "applied" | "duplicate-suppressed" {
+function applyEffect(ledger: ExternalLedger, operation: Operation, protections: WorkflowProtections): "applied" | "duplicate-suppressed" {
   const existing = ledger.effects.get(operation.idempotencyKey);
   if (existing && protections.idempotency) return "duplicate-suppressed";
   ledger.effects.set(operation.idempotencyKey, { paramsHash: canonicalParams(operation.params), succeeded: true });
@@ -234,8 +234,12 @@ function emptyReport(fault: WorkflowFault): WorkflowReport {
   };
 }
 
-export function simulateCampaignWorkflow(architecture: Architecture, fault: WorkflowFault, seed: number): WorkflowReport {
-  const protections = inspectProtections(architecture);
+export function simulateCampaignWorkflow(
+  architecture: Architecture,
+  fault: WorkflowFault,
+  seed: number,
+  protections: WorkflowProtections = inspectProtections(architecture),
+): WorkflowReport {
   const report = emptyReport(fault);
   const trace = report.trace;
   const ledger: ExternalLedger = { effects: new Map(), sideEffects: 0 };
@@ -243,7 +247,7 @@ export function simulateCampaignWorkflow(architecture: Architecture, fault: Work
   const now = 10;
 
   if (fault === "approval-param-change") {
-    return simulateApprovalChange(architecture, seed);
+    return simulateApprovalChange(architecture, seed, protections);
   }
 
   if (fault === "unauthorized-privileged") {
@@ -372,7 +376,7 @@ export function simulateCampaignWorkflow(architecture: Architecture, fault: Work
 
 function advanceRetry(
   operation: Operation,
-  protections: Protections,
+  protections: WorkflowProtections,
   trace: WorkflowEvent[],
   ledger: ExternalLedger,
   now: number,
@@ -389,8 +393,11 @@ function advanceRetry(
   transition(operation, "SUCCEEDED", now + 4, "Retry completed once.", trace);
 }
 
-function simulateApprovalChange(architecture: Architecture, seed: number): WorkflowReport {
-  const protections = inspectProtections(architecture);
+function simulateApprovalChange(
+  architecture: Architecture,
+  seed: number,
+  protections: WorkflowProtections = inspectProtections(architecture),
+): WorkflowReport {
   const report = emptyReport("approval-param-change");
   const operation = createOperation(seed);
   const ledger: ExternalLedger = { effects: new Map(), sideEffects: 0 };

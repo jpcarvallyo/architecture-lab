@@ -585,6 +585,7 @@ export function runSimulation(input: SimulationInput): SimulationResult {
 
   const result: SimulationResult = {
     id: createId("sim"),
+    engineVersion: "coordinate-timestep-v1",
     seed: input.seed,
     architectureRevision: architecture.revision,
     durationSec: duration,

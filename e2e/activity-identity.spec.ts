@@ -30,12 +30,14 @@ test("activity identities stay unique across undo, redo, and reload", async ({ p
   await page.getByRole("button", { name: "Redo" }).click();
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Redo" }).click();
+  await page.getByTestId("activity-summary").click();
   await expect(page.getByTestId("activity-entry")).toHaveCount(5);
   const before = await activityIds(page);
   expect(before).toHaveLength(5);
   expect(new Set(before).size).toBe(5);
   await page.reload();
   await expect(page.getByTestId("node-Background worker")).toBeVisible();
+  await page.getByTestId("activity-summary").click();
   const after = await activityIds(page);
   expect(after).toEqual(before);
   expect(new Set(after).size).toBe(5);

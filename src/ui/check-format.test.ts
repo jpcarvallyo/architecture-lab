@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { emptyArchitecture } from "../domain/architecture";
 import { evaluateScenarioTest } from "../grading/evaluate";
 import { getScenario } from "../scenarios/catalog";
 import noBrowser from "../../docs/design/fixtures/monitoring-console-no-browser-ui.json";
 import type { Architecture } from "../domain/types";
 import type { CheckOutcome } from "../grading/evaluate";
 import {
+  formatCheckBrief,
   formatCheckLimit,
   formatCheckSummary,
   formatCheckValue,
@@ -32,13 +34,35 @@ describe("check value formatter", () => {
     const frames = outcome.checks.find((check) => check.label === "Dropped frames stay limited");
     const react = outcome.checks.find((check) => check.label === "A React application is present");
     expect(mainThread && frames && react).toBeTruthy();
-    expect(formatCheckSummary(mainThread!)).toBe("Main thread 180%, limit 90%");
-    expect(formatCheckSummary(frames!)).toBe("Dropped frames 960, limit 40");
-    expect(formatCheckValue(mainThread!)).toBe("180%");
-    expect(formatCheckValue(frames!)).toBe("960");
-    expect(formatCheckValue(react!)).toBe("React application missing");
+    expect(outcome.passed).toBe(false);
+    expect(outcome.simulation).toBeNull();
+    expect(formatCheckSummary(mainThread!)).toBe("Main thread stays usable: simulation unavailable");
+    expect(formatCheckSummary(frames!)).toBe("Dropped frames stay limited: simulation unavailable");
+    expect(formatCheckValue(mainThread!)).toBe("Simulation unavailable");
+    expect(formatCheckValue(frames!)).toBe("Simulation unavailable");
+    expect(formatCheckValue(react!)).toBe("Missing");
+    expect(formatCheckLimit(react!)).toBe("React application");
+    expect(formatCheckSummary(react!)).toBe("React application missing");
     expect(formatCheckLimit(react!)).not.toMatch(/one of:|constraint missing|react-app/);
     expect(formatCheckValue(mainThread!)).not.toMatch(/mainThreadUtilization|constraint missing|one of:/);
+  });
+
+  it("names a missing component check without saying No", () => {
+    const scenario = getScenario("campaign-generation");
+    if (!scenario) throw new Error("campaign-generation");
+    const test = scenario.publicTests.find((item) => item.id === "cg-normal");
+    if (!test) throw new Error("cg-normal");
+    const outcome = evaluateScenarioTest(scenario, emptyArchitecture(), test, 42);
+    const retrieval = outcome.checks.find((check) => check.label === "Brand context is retrieved rather than assumed");
+    const provider = outcome.checks.find((check) => check.label === "A model provider is on the generation path");
+    if (!retrieval || !provider) throw new Error("component checks");
+    expect(formatCheckValue(retrieval)).toBe("Missing");
+    expect(formatCheckLimit(retrieval)).toBe("RAG retriever or Memory store or Vector database");
+    expect(formatCheckBrief(retrieval)).toBe("The design is missing a RAG retriever, Memory store or Vector database.");
+    expect(formatCheckSummary(retrieval)).toBe("RAG retriever or Memory store or Vector database missing");
+    expect(formatCheckValue(provider)).toBe("Missing");
+    expect(formatCheckLimit(provider)).toBe("LLM provider or Model router");
+    expect(formatCheckBrief(provider)).toBe("The design is missing an LLM provider or Model router.");
   });
 
   it("reads >= as needs at least, and keeps limit for <=", () => {
@@ -85,6 +109,7 @@ describe("check value formatter", () => {
     expect(formatP95(102.4)).toBe("102.4 ms");
     expect(formatP95(1000)).toBe("1 s");
     expect(formatP95(2500)).toBe("2.5 s");
+    expect(formatP95(15933.1)).toBe("15.9 s");
     expect(formatP95(60_000)).toBe("1 min");
     expect(formatP95(105_000)).toBe("1 min 45 s");
     const check = metricCheck({
@@ -103,7 +128,8 @@ describe("check value formatter", () => {
       expected: "p95Ms <= 2500",
       passed: false,
     });
-    expect(formatP95(2501)).not.toBe(formatP95(2500));
+    expect(formatP95(2501)).toBe("2.5 s");
+    expect(formatP95(2501, 2500)).not.toBe(formatP95(2500));
     expect(formatCheckValue(check)).not.toBe(formatCheckLimit(check).replace("at most ", ""));
     expect(formatCheckSummary(check)).not.toBe("p95 2.5 s, limit 2.5 s");
     expect(formatCheckSummary(check)).toContain("limit 2.5 s");

@@ -18,12 +18,20 @@ import { CompanionPanel } from "./CompanionPanel";
 import { EvidenceDock } from "./EvidenceDock";
 import { InspectorPanel } from "./InspectorPanel";
 import { LogoMark } from "./Logo";
-import { clampLayout, DEFAULT_LAYOUT, layoutForInspector, loadLayout, saveLayout, type PaneLayout } from "./pane-layout";
+import { clampLayout, DEFAULT_CHOSEN, DEFAULT_LAYOUT, evidenceHeightLimits, layoutForInspector, layoutForWindow, loadLayout, minCanvasHeight, saveLayout, sidePaneMax, type ChosenLayout, type PaneLayout } from "./pane-layout";
 import { RequirementsBrief } from "./RequirementsBrief";
 import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
 import { interviewClock, interviewDiagnosisHidden, visibleOutcome } from "./phase3-presentation";
 import { StaleSubmitDialog } from "./StaleSubmitDialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { freshnessFor, permittedEvidenceIds, progressStep, publicTestsReady, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
 
 type MobilePane = "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
@@ -98,9 +106,12 @@ export function Workspace() {
   const [mobilePane, setMobilePane] = useState<MobilePane>("canvas");
   const [justificationOpen, setJustificationOpen] = useState(false);
   const [submitChoices, setSubmitChoices] = useState(false);
-  const [layout, setLayout] = useState<PaneLayout>(() => (typeof window === "undefined" ? DEFAULT_LAYOUT : loadLayout()));
+  const [chosen, setChosen] = useState<ChosenLayout>(() => (typeof window === "undefined" ? DEFAULT_CHOSEN : loadLayout()));
+  const [viewport, setViewport] = useState(() => (
+    typeof window === "undefined" ? { width: 1440, height: 900 } : { width: window.innerWidth, height: window.innerHeight }
+  ));
   const conversationEnd = useRef<HTMLDivElement>(null);
-  const dragOrigin = useRef(layout);
+  const dragOrigin = useRef<PaneLayout>(DEFAULT_LAYOUT);
   const selected = store.architecture.nodes.find((node) => node.id === store.selectedNodeId) ?? null;
   const selectedEdge = store.architecture.edges.find((edge) => edge.id === store.selectedEdgeId) ?? null;
   const prompts = suggestedPrompts({
@@ -113,10 +124,11 @@ export function Workspace() {
   const previous = store.previousResults.find((result) => result.testId === active?.testId);
   const diagnosisHidden = interviewDiagnosisHidden(store.interviewLocked, store.reviewUnlocked);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [abandonOpen, setAbandonOpen] = useState(false);
   const interviewTime = store.interviewLocked && scenario
     ? interviewClock(store.startedAt, scenario.durationMin, nowMs)
     : null;
-  const sample = active?.simulation.nodes.find((node) => node.nodeId === selected?.id);
+  const sample = active?.simulation?.nodes.find((node) => node.nodeId === selected?.id);
   const collapsed = store.collapsed;
   const desktop = useDesktopLayout();
   const modeText = sessionModeText(store.interviewLocked, store.reviewUnlocked, store.mode);
@@ -155,11 +167,16 @@ export function Workspace() {
     if (evidenceStale) setSubmitChoices(true);
     else submitNow();
   };
-  const shownLayout = desktop && (selected || selectedEdge) ? layoutForInspector(layout, window.innerWidth) : layout;
+  const windowLayout = layoutForWindow(chosen, viewport);
+  const shownLayout = desktop && (selected || selectedEdge) ? layoutForInspector(windowLayout, viewport.width) : windowLayout;
+  const sideMax = sidePaneMax(viewport.width);
+  const bottomLimits = evidenceHeightLimits(viewport.height);
 
   useEffect(() => {
-    saveLayout(layout);
-  }, [layout]);
+    const fitViewport = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", fitViewport);
+    return () => window.removeEventListener("resize", fitViewport);
+  }, []);
 
   useEffect(() => {
     void modelCompanionAvailable().then(setModelConfigured);
@@ -175,12 +192,23 @@ export function Workspace() {
     return () => window.clearInterval(timer);
   }, [store.interviewLocked]);
 
+  const commitLayout = (next: ChosenLayout) => {
+    setChosen(next);
+    saveLayout(next);
+  };
+
   const updateLayout = (patch: Partial<PaneLayout>) => {
-    setLayout((current) => clampLayout({ ...current, ...patch }, { width: window.innerWidth, height: window.innerHeight }));
+    const nextShown = clampLayout({ ...windowLayout, ...patch }, viewport);
+    commitLayout({
+      ...chosen,
+      left: patch.left === undefined ? chosen.left : nextShown.left,
+      right: patch.right === undefined ? chosen.right : nextShown.right,
+      bottom: patch.bottom === undefined ? chosen.bottom : nextShown.bottom,
+    });
   };
 
   const beginDrag = () => {
-    dragOrigin.current = layout;
+    dragOrigin.current = shownLayout;
   };
 
   const openTest = (testId: string) => {
@@ -227,12 +255,6 @@ export function Workspace() {
             <li key={item} className={item === step ? `font-medium underline underline-offset-4 ${store.interviewLocked ? "text-background" : "text-foreground"}` : ""}>{item}</li>
           ))}
         </ol>
-        {store.interviewLocked && (
-          <Button size="sm" variant="outline" className="shrink-0 border-background/40 bg-transparent text-background hover:bg-background/10 hover:text-background" data-testid="abandon-to-tutor" aria-label="Abandon and open tutor" onClick={() => void store.abandonToTutor()}>
-            <span className="sm:hidden">Abandon</span>
-            <span className="hidden sm:inline">Abandon and open tutor</span>
-          </Button>
-        )}
         <div className={`${interviewTime ? "" : "ml-auto"} flex shrink-0 items-center gap-0.5 sm:gap-1`}>
           <TooltipProvider>
             <TopBarIconButton label="Undo" interviewLocked={store.interviewLocked} onClick={() => store.undo()}>
@@ -271,6 +293,11 @@ export function Workspace() {
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => store.setView("progress")}>Progress</DropdownMenuItem>
               <DropdownMenuItem onClick={() => { openConceptLibrary(); store.setView("concepts"); }}>Concepts</DropdownMenuItem>
+              {store.interviewLocked && (
+                <DropdownMenuItem data-testid="abandon-to-tutor" onClick={() => setAbandonOpen(true)}>
+                  Abandon and open tutor
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -311,8 +338,12 @@ export function Workspace() {
               orientation="vertical"
               label="Resize the left panels"
               testId="resize-left"
+              valueNow={shownLayout.left}
+              valueMin={200}
+              valueMax={sideMax}
               onDrag={(delta) => updateLayout({ left: dragOrigin.current.left + delta })}
-              onReset={() => updateLayout({ left: DEFAULT_LAYOUT.left })}
+              onNudge={(delta) => updateLayout({ left: shownLayout.left + delta })}
+              onReset={() => commitLayout({ ...chosen, left: DEFAULT_LAYOUT.left })}
             />
           </div>
         ) : null}
@@ -320,6 +351,7 @@ export function Workspace() {
           <section
             data-testid="canvas-section"
             className={`min-h-0 min-w-0 flex-1 flex-col ${mobilePane === "canvas" ? "flex" : "hidden lg:flex"}`}
+            style={desktop ? { minHeight: minCanvasHeight(viewport.height) } : undefined}
           >
             <CanvasPanel />
           </section>
@@ -329,14 +361,18 @@ export function Workspace() {
                 orientation="horizontal"
                 label="Resize the lower panels"
                 testId="resize-bottom"
+                valueNow={shownLayout.bottom}
+                valueMin={bottomLimits.min}
+                valueMax={bottomLimits.max}
                 onDrag={(delta) => updateLayout({ bottom: dragOrigin.current.bottom - delta })}
-                onReset={() => updateLayout({ bottom: DEFAULT_LAYOUT.bottom })}
+                onNudge={(delta) => updateLayout({ bottom: shownLayout.bottom - delta })}
+                onReset={() => commitLayout({ ...chosen, bottom: null })}
               />
             </div>
           )}
           <div
-            className={`min-h-0 flex-1 ${mobilePane === "simulation" ? "flex" : "hidden lg:flex"}`}
-            style={{ height: desktop && !collapsed.simulation ? layout.bottom : undefined }}
+            className={`min-h-0 ${desktop && !collapsed.simulation ? "shrink-0" : "flex-1"} ${mobilePane === "simulation" ? "flex" : "hidden lg:flex"}`}
+            style={{ height: desktop && !collapsed.simulation ? shownLayout.bottom : undefined }}
           >
             <SectionFrame
               title="Evidence"
@@ -380,8 +416,12 @@ export function Workspace() {
               orientation="vertical"
               label="Resize the companion"
               testId="resize-companion"
+              valueNow={shownLayout.right}
+              valueMin={240}
+              valueMax={sideMax}
               onDrag={(delta) => updateLayout({ right: dragOrigin.current.right - delta })}
-              onReset={() => updateLayout({ right: DEFAULT_LAYOUT.right })}
+              onNudge={(delta) => updateLayout({ right: shownLayout.right - delta })}
+              onReset={() => commitLayout({ ...chosen, right: DEFAULT_LAYOUT.right })}
             />
           </div>
         )}
@@ -422,6 +462,27 @@ export function Workspace() {
         onRunThenSubmit={() => { store.runAllPublicTests(); submitNow(); }}
         onSubmitAsIs={submitNow}
       />
+      <Dialog open={abandonOpen} onOpenChange={setAbandonOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Abandon this interview?</DialogTitle>
+            <DialogDescription>The current attempt will close and tutor mode will open.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setAbandonOpen(false)}>Keep interviewing</Button>
+            <Button
+              size="sm"
+              data-testid="confirm-abandon"
+              onClick={() => {
+                setAbandonOpen(false);
+                void store.abandonToTutor();
+              }}
+            >
+              Abandon and open tutor
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

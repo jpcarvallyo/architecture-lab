@@ -64,35 +64,26 @@ function formatP95Places(ms: number, places: number): string {
   return `${minutes} min ${trimPlaces(remainder, places)} s`;
 }
 
-function parseShownP95(shown: string): number | null {
-  const minutes = shown.match(/^(\d+) min(?: (\d+(?:\.\d+)?) s)?$/);
-  if (minutes) return (Number(minutes[1]) * 60 + Number(minutes[2] ?? 0)) * 1000;
-  const seconds = shown.match(/^(\d+(?:\.\d+)?) s$/);
-  if (seconds) return Number(seconds[1]) * 1000;
-  const millis = shown.match(/^(\d+(?:\.\d+)?) ms$/);
-  if (millis) return Number(millis[1]);
-  return null;
-}
-
-function p95HidesValue(ms: number, shown: string): boolean {
-  if (shown === "60 s" || shown.endsWith(" 60 s")) return true;
-  const parsed = parseShownP95(shown);
-  return parsed === null || Math.abs(parsed - ms) > 1e-6;
-}
-
-function formatP95Stable(ms: number): string {
+function formatP95AtMostOneDecimal(ms: number): string {
   if (!Number.isFinite(ms)) return "Never";
-  for (let places = 1; places <= 6; places += 1) {
-    const shown = formatP95Places(ms, places);
-    if (!p95HidesValue(ms, shown)) return shown;
+  const shown = formatP95Places(ms, 1);
+  if (shown === "60 s" || shown.endsWith(" 60 s")) {
+    for (let places = 2; places <= 6; places += 1) {
+      const precise = formatP95Places(ms, places);
+      if (precise !== "60 s" && !precise.endsWith(" 60 s")) return precise;
+    }
   }
-  return `${ms} ms`;
+  return shown;
 }
 
 export function formatP95(ms: number, peer?: number): string {
-  const shown = formatP95Stable(ms);
+  const shown = formatP95AtMostOneDecimal(ms);
   if (peer === undefined || peer === ms || !Number.isFinite(peer)) return shown;
-  if (shown !== formatP95Stable(peer)) return shown;
+  if (shown !== formatP95AtMostOneDecimal(peer)) return shown;
+  for (let places = 2; places <= 6; places += 1) {
+    const precise = formatP95Places(ms, places);
+    if (precise !== formatP95Places(peer, places)) return precise;
+  }
   return `${ms} ms`;
 }
 
@@ -151,25 +142,33 @@ function typeLabels(spec: string): string[] {
   });
 }
 
-function architecturePhrase(check: CheckOutcome): { current: string; limit: string; brief: string } {
+function joinLabels(labels: string[], conjunction: "or" | "and"): string {
+  if (labels.length <= 1) return labels[0] ?? "";
+  if (labels.length === 2) return `${labels[0]} ${conjunction} ${labels[1]}`;
+  return `${labels.slice(0, -1).join(", ")} ${conjunction} ${labels[labels.length - 1]}`;
+}
+
+function articleFor(label: string): "a" | "an" {
+  if (/^(api|llm|rbac)\b/i.test(label)) return "an";
+  return /^[aeiou]/i.test(label) ? "an" : "a";
+}
+
+function architecturePhrase(check: CheckOutcome): { current: string; summary: string; limit: string; brief: string } {
   const anyOf = check.expected.match(/^one of: (.+)$/);
   const allOf = check.expected.match(/^all of: (.+)$/);
   const labels = typeLabels((anyOf?.[1] ?? allOf?.[1] ?? "").trim());
-  const named = labels.length > 0 ? labels.join(anyOf ? " or " : " and ") : check.label;
+  const conjunction = anyOf || !allOf ? "or" : "and";
+  const named = labels.length > 0 ? labels.join(anyOf || !allOf ? " or " : " and ") : check.label;
+  const listed = labels.length > 0 ? joinLabels(labels, conjunction) : check.label;
   if (check.passed || check.actual === "constraint satisfied") {
-    return { current: `${named} present`, limit: named, brief: named };
+    return { current: "Present", summary: `${named} present`, limit: named, brief: named };
   }
-  if (labels.length === 1) {
-    return {
-      current: `${labels[0]} missing`,
-      limit: labels[0]!,
-      brief: `No ${labels[0]}.`,
-    };
-  }
+  const first = labels[0] ?? check.label;
   return {
-    current: `${named} missing`,
+    current: "Missing",
+    summary: `${named} missing`,
     limit: named,
-    brief: `No ${named}.`,
+    brief: `The design is missing ${articleFor(first)} ${listed}.`,
   };
 }
 
@@ -180,6 +179,7 @@ function limitPhrase(op: MetricOp, formatted: string): string {
 }
 
 export function formatCheckValue(check: CheckOutcome): string {
+  if (check.actual === "simulation unavailable") return "Simulation unavailable";
   const parsed = parseMetric(check.actual);
   if (!parsed) return architecturePhrase(check).current;
   const expected = parseMetric(check.expected);
@@ -193,7 +193,12 @@ export function formatCheckLimit(check: CheckOutcome): string {
   return limitPhrase(parsed.op, pairedPlaces(actual ?? parsed, parsed).expected || formatNumber(parsed.metric, parsed.value));
 }
 
+export function checkLimitStaysOnOneLine(check: CheckOutcome): boolean {
+  return parseMetric(check.expected) !== null;
+}
+
 export function formatCheckSummary(check: CheckOutcome): string {
+  if (check.actual === "simulation unavailable") return `${check.label}: simulation unavailable`;
   const parsedActual = parseMetric(check.actual);
   const parsedExpected = parseMetric(check.expected);
   if (parsedActual && parsedExpected) {
@@ -203,10 +208,10 @@ export function formatCheckSummary(check: CheckOutcome): string {
       : `limit ${formatted.expected}`;
     return `${METRIC_NAMES[parsedActual.metric]} ${formatted.actual}, ${bound}`;
   }
-  return architecturePhrase(check).current;
+  return architecturePhrase(check).summary;
 }
 
 export function formatCheckBrief(check: CheckOutcome): string {
-  if (parseMetric(check.actual)) return formatCheckSummary(check);
+  if (check.actual === "simulation unavailable" || parseMetric(check.actual)) return formatCheckSummary(check);
   return architecturePhrase(check).brief;
 }

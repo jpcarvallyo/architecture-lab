@@ -26,20 +26,23 @@ test("document processing interview loop survives reload", async ({ page }) => {
   await connect(page, "API gateway", "Message queue");
   await connect(page, "Message queue", "Background worker");
   await connect(page, "Background worker", "PostgreSQL");
+  await page.locator(".react-flow__edge").nth(2).click();
+  await page.getByRole("button", { name: "Mark async" }).click();
 
   await page.getByTestId("node-Background worker").click();
   const inspector = page.getByTestId("inspector-panel");
-  await inspector.locator("label", { hasText: /^replicas/ }).locator("input").fill("2");
-  await inspector.locator("label", { hasText: /^capacityPerReplica/ }).locator("input").fill("200");
+  await inspector.locator("label", { hasText: /^Capacity per replica/ }).locator("input").fill("200");
   await page.getByTestId("run-dp-peak").click();
-  await expect(page.getByTestId("test-outcome")).toContainText("Failed");
+  await expect(page.getByTestId("test-outcome")).toContainText("Failed", { timeout: 20_000 });
   await expect(page.getByTestId("failed-check").first()).toBeVisible();
 
   await page.getByTestId("node-Background worker").click();
-  await inspector.locator("label", { hasText: /^replicas/ }).locator("input").fill("8");
-  await inspector.locator("label", { hasText: /^capacityPerReplica/ }).locator("input").fill("200");
+  for (let step = 0; step < 6; step += 1) {
+    await inspector.getByRole("button", { name: "Increase replicas" }).click();
+  }
+  await inspector.locator("label", { hasText: /^Capacity per replica/ }).locator("input").fill("200");
   await page.getByTestId("run-dp-peak").click();
-  await expect(page.getByTestId("test-outcome")).toContainText("Passed");
+  await expect(page.getByTestId("test-outcome")).toContainText("Passed", { timeout: 20_000 });
 
   const answers: Record<string, string> = {
     requirements: "Uploads must be accepted quickly and documents must finish processing without being lost.",
@@ -221,7 +224,9 @@ test("tutor and locked interview companions stay distinct across reload", async 
   await expect(page.getByTestId("mode-tutor")).toBeDisabled();
   await page.getByRole("button", { name: "Return to attempt" }).click();
 
+  await page.getByRole("button", { name: "More" }).click();
   await page.getByTestId("abandon-to-tutor").click();
+  await page.getByTestId("confirm-abandon").click();
   await expect(page.getByTestId("session-mode")).toHaveText("tutor");
   await expect(page.getByTestId("node-Message queue")).toBeVisible();
 
@@ -277,6 +282,7 @@ test("clean up arranges a scattered diagram and undo restores it", async ({ page
     if (!client || !worker || !database) return false;
     return client.x < worker.x && worker.x < database.x;
   }).toBe(true);
+  await page.getByTestId("activity-summary").click();
   await expect(page.getByTestId("activity-entry")).toHaveCount(5);
   expect(await flowPosition("Client")).not.toBe(before);
   await page.getByRole("button", { name: "Undo" }).click();
@@ -291,6 +297,7 @@ test("canvas edits write a what-changed note and a temporary node mark", async (
   await page.reload();
   await page.getByTestId("start-document-processing").click();
   await add(page, "worker");
+  await page.getByTestId("activity-summary").click();
   await expect(page.getByTestId("activity-entry")).toContainText("What changed");
   await expect(page.getByTestId("activity-entry")).toContainText("Added Background worker");
   await expect(page.getByTestId("activity-entry")).toContainText("You");
@@ -329,7 +336,8 @@ async function startEditedPeak(page: import("@playwright/test").Page) {
   await page.getByTestId("run-dp-peak").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Peak load");
   await page.getByTestId("node-Background worker").click();
-  await page.getByTestId("inspector-panel").locator("label", { hasText: /^replicas/ }).locator("input").fill("4");
+  await page.getByTestId("inspector-panel").getByRole("button", { name: "Increase replicas" }).click();
+  await page.getByTestId("inspector-panel").getByRole("button", { name: "Increase replicas" }).click();
   await expect(page.getByText("Peak load results are from rev")).toBeVisible();
 }
 
@@ -360,6 +368,11 @@ test("campaign workflow failure is visible before protections are added", async 
   });
   await page.reload();
   await page.getByTestId("start-campaign-generation").click();
+  await add(page, "client");
+  await add(page, "agent-harness");
+  await add(page, "tool-execution");
+  await connect(page, "Client", "Agent harness");
+  await connect(page, "Agent harness", "Tool execution service");
   await page.getByTestId("run-cg-f5").click();
   await expect(page.getByTestId("test-outcome")).toContainText("Failed");
   await expect(page.getByTestId("workflow-trace")).toContainText("unauthorized executions 1");

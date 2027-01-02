@@ -3,6 +3,7 @@ import type { Scenario } from "../scenarios/types";
 import type { Architecture } from "../domain/types";
 import type { TestOutcome } from "../grading/evaluate";
 import { INTERVIEW_SAFE_REPLY } from "./interview-guard";
+import { publicSimulationDiagnostic } from "../ui/workspace-evidence";
 
 export type CompanionCapability =
   | "clarify-requirements"
@@ -40,9 +41,10 @@ export interface CompanionContext {
     testId: string;
     name: string;
     passed: boolean;
-    throughput: number;
-    p95Ms: number;
-    errorRate: number;
+    throughput: number | null;
+    p95Ms: number | null;
+    errorRate: number | null;
+    diagnostic: string | null;
   }>;
 }
 
@@ -189,9 +191,10 @@ export function buildCompanionContext(input: {
         testId: result.testId,
         name: result.name,
         passed: result.passed,
-        throughput: result.simulation.throughput,
-        p95Ms: result.simulation.p95Ms,
-        errorRate: result.simulation.errorRate,
+        throughput: result.simulation?.throughput ?? null,
+        p95Ms: result.simulation?.p95Ms ?? null,
+        errorRate: result.simulation?.errorRate ?? null,
+        diagnostic: publicSimulationDiagnostic(result.simulation, result.diagnostics, interview),
       })),
   };
 }
@@ -204,12 +207,16 @@ export function interviewAssistanceReply(scenario: Scenario | null): string {
 export function simulationEvidenceReply(result: {
   name: string;
   passed: boolean;
-  throughput: number;
-  p95Ms: number;
-  errorRate: number;
+  throughput: number | null;
+  p95Ms: number | null;
+  errorRate: number | null;
   failedChecks: string[];
+  diagnostic?: string | null;
 } | null): string {
   if (!result) return "No public simulation result is available yet. Run a named public test and I will report the engine measurements.";
   const checks = result.failedChecks.length > 0 ? ` Failed checks: ${result.failedChecks.join("; ")}.` : "";
+  if (result.diagnostic || result.throughput == null || result.p95Ms == null || result.errorRate == null) {
+    return `${result.name} failed. ${result.diagnostic ?? "The graph could not be simulated."}${checks}`;
+  }
   return `${result.name} ${result.passed ? "passed" : "failed"}. Throughput ${result.throughput}/s, p95 ${result.p95Ms} ms, error rate ${(result.errorRate * 100).toFixed(1)}%.${checks} These numbers come from the simulator.`;
 }
