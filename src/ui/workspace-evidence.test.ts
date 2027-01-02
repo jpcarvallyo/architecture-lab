@@ -450,7 +450,8 @@ describe("describeOutcome", () => {
     expect(describeOutcome(unlimitedNormal, campaign, false, unlimited).body).not.toMatch(/ran out of tokens|token budget ran out|weren't overloaded/i);
 
     const locked = describeOutcome(normal, campaign, true, architecture);
-    expect(locked.body).not.toMatch(/ran out of tokens|weren't overloaded/i);
+    expect(locked.body).not.toMatch(/ran out of tokens|weren't overloaded|The design is missing/i);
+    expect(locked.body).toContain("RAG retriever or Memory store or Vector database missing");
 
     const duplicate = describeOutcome(publicOutcome("campaign-generation", architecture, "cg-f3").outcome, campaign, false, architecture);
     expect(duplicate.body).toBe("The campaign was published twice.");

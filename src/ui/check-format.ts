@@ -142,25 +142,33 @@ function typeLabels(spec: string): string[] {
   });
 }
 
-function architecturePhrase(check: CheckOutcome): { current: string; limit: string; brief: string } {
+function joinLabels(labels: string[], conjunction: "or" | "and"): string {
+  if (labels.length <= 1) return labels[0] ?? "";
+  if (labels.length === 2) return `${labels[0]} ${conjunction} ${labels[1]}`;
+  return `${labels.slice(0, -1).join(", ")} ${conjunction} ${labels[labels.length - 1]}`;
+}
+
+function articleFor(label: string): "a" | "an" {
+  if (/^(api|llm|rbac)\b/i.test(label)) return "an";
+  return /^[aeiou]/i.test(label) ? "an" : "a";
+}
+
+function architecturePhrase(check: CheckOutcome): { current: string; summary: string; limit: string; brief: string } {
   const anyOf = check.expected.match(/^one of: (.+)$/);
   const allOf = check.expected.match(/^all of: (.+)$/);
   const labels = typeLabels((anyOf?.[1] ?? allOf?.[1] ?? "").trim());
-  const named = labels.length > 0 ? labels.join(anyOf ? " or " : " and ") : check.label;
+  const conjunction = anyOf || !allOf ? "or" : "and";
+  const named = labels.length > 0 ? labels.join(anyOf || !allOf ? " or " : " and ") : check.label;
+  const listed = labels.length > 0 ? joinLabels(labels, conjunction) : check.label;
   if (check.passed || check.actual === "constraint satisfied") {
-    return { current: `${named} present`, limit: named, brief: named };
+    return { current: "Present", summary: `${named} present`, limit: named, brief: named };
   }
-  if (labels.length === 1) {
-    return {
-      current: `${labels[0]} missing`,
-      limit: labels[0]!,
-      brief: `No ${labels[0]}.`,
-    };
-  }
+  const first = labels[0] ?? check.label;
   return {
-    current: `${named} missing`,
+    current: "Missing",
+    summary: `${named} missing`,
     limit: named,
-    brief: `No ${named}.`,
+    brief: `The design is missing ${articleFor(first)} ${listed}.`,
   };
 }
 
@@ -185,6 +193,10 @@ export function formatCheckLimit(check: CheckOutcome): string {
   return limitPhrase(parsed.op, pairedPlaces(actual ?? parsed, parsed).expected || formatNumber(parsed.metric, parsed.value));
 }
 
+export function checkLimitStaysOnOneLine(check: CheckOutcome): boolean {
+  return parseMetric(check.expected) !== null;
+}
+
 export function formatCheckSummary(check: CheckOutcome): string {
   if (check.actual === "simulation unavailable") return `${check.label}: simulation unavailable`;
   const parsedActual = parseMetric(check.actual);
@@ -196,7 +208,7 @@ export function formatCheckSummary(check: CheckOutcome): string {
       : `limit ${formatted.expected}`;
     return `${METRIC_NAMES[parsedActual.metric]} ${formatted.actual}, ${bound}`;
   }
-  return architecturePhrase(check).current;
+  return architecturePhrase(check).summary;
 }
 
 export function formatCheckBrief(check: CheckOutcome): string {

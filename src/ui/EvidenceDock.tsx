@@ -6,7 +6,7 @@ import type { Justification } from "../grading/grade";
 import type { TestOutcome } from "../grading/evaluate";
 import type { Scenario } from "../scenarios/types";
 import { useLabStore } from "../store/lab-store";
-import { formatCheckLimit, formatCheckValue, formatP95 } from "./check-format";
+import { checkLimitStaysOnOneLine, formatCheckLimit, formatCheckValue, formatP95 } from "./check-format";
 import { visibleSelectedTestName } from "./phase3-presentation";
 import { architectureForExplanation, chartDisplayValue, chartSeries, chartUsesSeconds, describeOutcome, displayMetric, nothingToSimulate, nothingToSimulateMessage, visibleCheckNote, visibleDiagnosticDetail, type EvidenceFreshness } from "./workspace-evidence";
 
@@ -215,36 +215,37 @@ export function EvidenceDock({
             {!emptyRun && <div className="min-w-0">
             <table className="w-full table-fixed text-left text-xs">
               <colgroup>
-                <col className="w-[34%]" />
-                <col className="w-[16%]" />
                 <col className="w-[30%]" />
-                <col className="w-[20%]" />
+                <col className="w-[22%]" />
+                <col className="w-[30%]" />
+                <col className="w-[18%]" />
               </colgroup>
               <thead>
                 <tr className="text-ink-3">
                   <th className="py-1 pr-3 font-medium">Check</th>
                   <th className="py-1 pr-3 font-medium">Current</th>
-                  <th className="py-1 pr-6 font-medium">Limit</th>
-                  <th className="py-1 pl-3 font-medium">Previous</th>
+                  <th className="py-1 pr-3 font-medium">Limit</th>
+                  <th className="py-1 pl-2 font-medium">Previous</th>
                 </tr>
               </thead>
               <tbody>
                 {active.checks.map((check) => {
                   const prior = previous?.checks.find((item) => item.label === check.label);
                   const note = scenario ? visibleCheckNote(active, check, scenario, testedArchitecture, diagnosisHidden) : null;
+                  const limitClass = checkLimitStaysOnOneLine(check) ? "whitespace-nowrap" : "whitespace-normal";
                   return (
                     <tr
                       key={check.label}
                       className="border-t border-border align-top"
                       data-testid={check.passed ? undefined : "failed-check"}
                     >
-                      <td className="py-1 pr-3 break-words">
+                      <td className="py-1 pr-3 [overflow-wrap:normal] [word-break:normal]">
                         {check.label}
                         {note && <p className="mt-1 text-muted-foreground">{note}</p>}
                       </td>
-                      <td className={`py-1 pr-3 font-mono break-words ${check.passed ? "" : "text-fail"}`}>{formatCheckValue(check)}</td>
-                      <td className="whitespace-nowrap py-1 pr-6 font-mono">{formatCheckLimit(check)}</td>
-                      <td className="py-1 pl-3 font-mono break-words">{prior ? formatCheckValue(prior) : "none"}</td>
+                      <td className={`py-1 pr-3 font-mono [overflow-wrap:normal] [word-break:normal] ${check.passed ? "" : "text-fail"}`}>{formatCheckValue(check)}</td>
+                      <td className={`py-1 pr-3 font-mono [overflow-wrap:normal] [word-break:normal] ${limitClass}`}>{formatCheckLimit(check)}</td>
+                      <td className="py-1 pl-2 font-mono [overflow-wrap:normal] [word-break:normal]">{prior ? formatCheckValue(prior) : "none"}</td>
                     </tr>
                   );
                 })}

@@ -83,6 +83,9 @@ describe("token budget display", () => {
       />,
     );
     expect(screen.getByText(/The Agent harness ran out of tokens, so only about 11 of 80 runs finished\. The components weren't overloaded\./)).toBeTruthy();
+    expect(screen.getByText(/The design is missing a RAG retriever, Memory store or Vector database\./)).toBeTruthy();
+    expect(screen.getAllByText("Missing").length).toBeGreaterThan(0);
+    expect(screen.getByText("LLM provider or Model router")).toBeTruthy();
     cleanup();
 
     render(
