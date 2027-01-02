@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampLayout, DEFAULT_LAYOUT, defaultEvidenceHeight, layoutForInspector } from "./pane-layout";
+import { clampLayout, DEFAULT_CHOSEN, DEFAULT_LAYOUT, defaultEvidenceHeight, layoutForInspector, layoutForWindow } from "./pane-layout";
 
 describe("layout with the docked inspector", () => {
   it("leaves the saved pane widths alone when the canvas already has room", () => {
@@ -28,5 +28,20 @@ describe("evidence height", () => {
     const short = clampLayout({ ...DEFAULT_LAYOUT, bottom: 20 }, { width: 1440, height: 900 });
     expect(short.bottom).toBeGreaterThanOrEqual(160);
     expect(900 - 48 - 6 - short.bottom).toBeGreaterThanOrEqual(160);
+  });
+
+  it("shows window-sized panes without changing the sizes the user chose", () => {
+    const chosen = { ...DEFAULT_CHOSEN, left: 320, right: 360, bottom: 423 };
+    const shown = layoutForWindow(chosen, { width: 800, height: 500 });
+    expect(chosen).toEqual({ ...DEFAULT_CHOSEN, left: 320, right: 360, bottom: 423 });
+    expect(shown.left).toBeLessThan(chosen.left);
+    expect(shown.right).toBeLessThan(chosen.right);
+    expect(shown.bottom).toBeLessThan(chosen.bottom ?? 0);
+    expect(layoutForWindow(chosen, { width: 1440, height: 900 })).toMatchObject({ left: 320, right: 360, bottom: 423 });
+  });
+
+  it("keeps an unchosen evidence height at half the current window", () => {
+    expect(layoutForWindow(DEFAULT_CHOSEN, { width: 1440, height: 900 }).bottom).toBe(423);
+    expect(layoutForWindow(DEFAULT_CHOSEN, { width: 1440, height: 500 }).bottom).toBe(defaultEvidenceHeight(500));
   });
 });

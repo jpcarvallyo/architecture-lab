@@ -6,12 +6,29 @@ export interface PaneLayout {
   assistant: number;
 }
 
+/** Sizes the user chose. A null bottom means Evidence follows half the window. */
+export interface ChosenLayout {
+  left: number;
+  right: number;
+  bottom: number | null;
+  catalog: number;
+  assistant: number;
+}
+
 export const DEFAULT_LAYOUT: PaneLayout = {
   left: 272,
   right: 344,
   bottom: 252,
   catalog: 228,
   assistant: 0.46,
+};
+
+export const DEFAULT_CHOSEN: ChosenLayout = {
+  left: DEFAULT_LAYOUT.left,
+  right: DEFAULT_LAYOUT.right,
+  bottom: null,
+  catalog: DEFAULT_LAYOUT.catalog,
+  assistant: DEFAULT_LAYOUT.assistant,
 };
 
 const STORAGE_KEY = "architecture-lab-layout-v3";
@@ -76,26 +93,43 @@ export function clampLayout(layout: PaneLayout, viewport: { width: number; heigh
   };
 }
 
-function openingLayout(viewport: { width: number; height: number }): PaneLayout {
-  return clampLayout({ ...DEFAULT_LAYOUT, bottom: defaultEvidenceHeight(viewport.height) }, viewport);
+/** Sizes to draw for the current window. Does not change the chosen sizes. */
+export function layoutForWindow(chosen: ChosenLayout, viewport: { width: number; height: number }): PaneLayout {
+  return clampLayout({
+    left: chosen.left,
+    right: chosen.right,
+    bottom: chosen.bottom ?? defaultEvidenceHeight(viewport.height),
+    catalog: chosen.catalog,
+    assistant: chosen.assistant,
+  }, viewport);
 }
 
-export function loadLayout(): PaneLayout {
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
+function readNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+export function loadLayout(): ChosenLayout {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return openingLayout(viewport);
-    const parsed = JSON.parse(raw) as Partial<PaneLayout>;
+    if (!raw) return { ...DEFAULT_CHOSEN };
+    const parsed = JSON.parse(raw) as Partial<ChosenLayout>;
     const savedBottom = parsed.bottom;
-    const bottom = savedBottom === undefined || savedBottom === LEGACY_BOTTOM
-      ? defaultEvidenceHeight(viewport.height)
-      : savedBottom;
-    return clampLayout({ ...DEFAULT_LAYOUT, ...parsed, bottom }, viewport);
+    const bottom = savedBottom === undefined || savedBottom === null || savedBottom === LEGACY_BOTTOM
+      ? null
+      : readNumber(savedBottom, Number.NaN);
+    const chosenBottom = bottom === null || !Number.isFinite(bottom) ? null : bottom;
+    return {
+      left: readNumber(parsed.left, DEFAULT_CHOSEN.left),
+      right: readNumber(parsed.right, DEFAULT_CHOSEN.right),
+      bottom: chosenBottom,
+      catalog: readNumber(parsed.catalog, DEFAULT_CHOSEN.catalog),
+      assistant: readNumber(parsed.assistant, DEFAULT_CHOSEN.assistant),
+    };
   } catch {
-    return openingLayout(viewport);
+    return { ...DEFAULT_CHOSEN };
   }
 }
 
-export function saveLayout(layout: PaneLayout): void {
+export function saveLayout(layout: ChosenLayout): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(layout));
 }
