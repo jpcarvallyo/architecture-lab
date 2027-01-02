@@ -117,7 +117,7 @@ export function InspectorPanel({
                 >
                   −
                 </Button>
-                <span className="w-6 text-center font-mono">{node.config.replicas}</span>
+                <span className="w-6 text-center font-mono" data-testid={`prop-${node.id}-replicas`}>{node.config.replicas}</span>
                 <Button
                   size="sm"
                   variant="outline"
@@ -134,7 +134,7 @@ export function InspectorPanel({
               {node.config.replicas} × {node.config.capacityPerReplica}/s = {configured}/s configured
             </p>
           )}
-          {catalogEntry(node.type).fields.filter((field) => field !== "replicas" || configured === null).map((field) => (
+          {[...new Set(catalogEntry(node.type).fields)].filter((field) => field !== "replicas" || configured === null).map((field) => (
             <label key={field} className="block text-xs">
               {FIELD_LABELS[field]}
               <Input

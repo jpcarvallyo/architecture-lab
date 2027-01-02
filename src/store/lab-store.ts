@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { activityFromCommit, type ActivityEntry, type ActivityKind, type ActivitySource } from "../domain/activity";
 import { applyCommand } from "../domain/commands";
-import { createNode, emptyArchitecture } from "../domain/architecture";
+import { cloneArchitecture, createNode, emptyArchitecture } from "../domain/architecture";
 import type { Architecture, ArchitectureCommand, InterviewMode } from "../domain/types";
 import { GENERIC_ASSISTANT_REPLY, runOfflineAssistant } from "../ai/assistant";
 import { suggestedPrompts } from "../domain/activity";
@@ -19,7 +19,7 @@ import {
 import { formalInterviewLocked, modeSwitchRequiresAbandon } from "../session/attempt-lock";
 import { gradeAttempt, type GradeReport, type Justification } from "../grading/grade";
 import { evaluateScenarioTest, isCurrentEngineEvidence, type TestOutcome } from "../grading/evaluate";
-import { evidenceIdentity, freshnessFor, mergePublicRun, publicSimulationDiagnostic, restoreActiveResultId } from "../ui/workspace-evidence";
+import { architectureForExplanation, evidenceIdentity, freshnessFor, mergePublicRun, publicSimulationDiagnostic, restoreActiveResultId } from "../ui/workspace-evidence";
 import { listAttempts, loadAttempt, saveModelOptIn, type AttemptRecord } from "../persistence/db";
 import { enqueueAttemptWrite, flushAttemptWrites, flushPersistence } from "../persistence/attempt-persistence";
 import { parseConceptPath } from "../concepts/routes";
@@ -67,6 +67,7 @@ interface LabState {
   results: TestOutcome[];
   previousResults: TestOutcome[];
   evidenceKeys: Record<string, string>;
+  testedArchitectures: Record<string, Architecture>;
   activeResultId: string | null;
   justification: Justification;
   report: GradeReport | null;
@@ -151,6 +152,7 @@ function captureAttempt(state: LabState, abandonedAt: string | null = null): Att
     activity: state.activity,
     results: state.results,
     evidenceKeys: state.evidenceKeys,
+    testedArchitectures: state.testedArchitectures,
     activeResultId: state.activeResultId,
     justification: state.justification,
     report: state.report,
@@ -228,6 +230,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   results: [],
   previousResults: [],
   evidenceKeys: {},
+  testedArchitectures: {},
   activeResultId: null,
   justification: emptyJustification(),
   report: null,
@@ -285,6 +288,7 @@ export const useLabStore = create<LabState>((set, get) => ({
         previousResults: [],
         activeResultId: restoredResultId(fresh),
         evidenceKeys: fresh.evidenceKeys ?? {},
+        testedArchitectures: fresh.testedArchitectures ?? {},
         justification: fresh.justification ?? emptyJustification(),
         report: fresh.report,
         attemptId: fresh.id,
@@ -315,6 +319,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       previousResults: [],
       activeResultId: null,
       evidenceKeys: {},
+      testedArchitectures: {},
       justification: emptyJustification(),
       report: null,
       attemptId: createId("attempt"),
@@ -345,6 +350,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       previousResults: [],
       activeResultId: null,
       evidenceKeys: {},
+      testedArchitectures: {},
       report: null,
       attemptId: createId("attempt"),
       startedAt: new Date().toISOString(),
@@ -377,6 +383,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       previousResults: [],
       activeResultId: restoredResultId(open),
       evidenceKeys: open.evidenceKeys ?? {},
+      testedArchitectures: open.testedArchitectures ?? {},
       justification: open.justification ?? emptyJustification(),
       report: open.report,
       attemptId: open.id,
@@ -412,6 +419,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       previousResults: [],
       activeResultId: null,
       evidenceKeys: {},
+      testedArchitectures: {},
       userMutations: 0,
       assistantMutations: 0,
       tutorStep: 0,
@@ -474,6 +482,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       previousResults: get().results,
       results: [...get().results.filter((result) => result.testId !== testId), outcome],
       evidenceKeys: { ...get().evidenceKeys, [testId]: evidenceIdentity(get().architecture, testId, get().seed, scenario.id) },
+      testedArchitectures: { ...get().testedArchitectures, [testId]: cloneArchitecture(get().architecture) },
       activeResultId: outcome.testId,
     });
     void get().persist();
@@ -489,7 +498,11 @@ export const useLabStore = create<LabState>((set, get) => ({
     for (const test of scenario.publicTests) {
       evidenceKeys[test.id] = evidenceIdentity(architecture, test.id, seed, scenario.id);
     }
-    set({ ...merged, evidenceKeys });
+    const testedArchitectures = { ...get().testedArchitectures };
+    for (const test of scenario.publicTests) {
+      testedArchitectures[test.id] = cloneArchitecture(architecture);
+    }
+    set({ ...merged, evidenceKeys, testedArchitectures });
     void get().persist();
   },
   selectResult: (testId) => {
@@ -531,6 +544,10 @@ export const useLabStore = create<LabState>((set, get) => ({
     const reviewResults = state.reviewUnlocked && state.report
       ? [...state.results, ...state.report.hiddenResults.filter((result) => !state.results.some((item) => item.testId === result.testId))]
       : state.results;
+    const explained = [...reviewResults].reverse().find((result) => result.visibility !== "hidden" || state.reviewUnlocked);
+    const explainedCurrent = explained
+      ? freshnessFor(explained.testId, state.evidenceKeys, state.architecture, state.seed, state.scenarioId ?? "", explained, scenario) === "current"
+      : false;
     const offline = runOfflineAssistant({
       message,
       architecture: state.architecture,
@@ -539,6 +556,11 @@ export const useLabStore = create<LabState>((set, get) => ({
       reviewUnlocked: state.reviewUnlocked,
       tutorStep: state.tutorStep,
       results: reviewResults,
+      testedArchitecture: architectureForExplanation(
+        state.architecture,
+        explained ? state.testedArchitectures[explained.testId] : undefined,
+        explainedCurrent,
+      ),
     });
     const commandHandled = offline.mutations > 0
       || /^(add|connect|remove|set|increase)\b/i.test(message.trim())
@@ -627,10 +649,15 @@ export const useLabStore = create<LabState>((set, get) => ({
       assistance: get().assistance,
       mode: get().mode,
     });
+    const testedArchitectures = { ...get().testedArchitectures };
+    for (const result of [...publicResults, ...report.hiddenResults]) {
+      testedArchitectures[result.testId] = cloneArchitecture(architecture);
+    }
     set({
       report,
       results: [...publicResults, ...report.hiddenResults],
       evidenceKeys,
+      testedArchitectures,
       view: "report",
       reviewUnlocked: true,
       interviewLocked: false,

@@ -88,7 +88,9 @@ test("interview time can expire without submitting or unlocking", async ({ page 
   await expect(page.getByTestId("session-mode")).toHaveText("interview locked");
   await expect(page.getByTestId("report-view")).toHaveCount(0);
   await expect(page.getByTestId("submit-top")).toBeVisible();
+  await page.getByRole("button", { name: "More" }).click();
   await page.getByTestId("abandon-to-tutor").click();
+  await page.getByTestId("confirm-abandon").click();
   await expect(page.getByTestId("session-mode")).toHaveText("tutor");
 });
 

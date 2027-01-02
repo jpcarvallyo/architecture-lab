@@ -227,6 +227,11 @@ function CanvasInner() {
         >
           <Background gap={22} size={1} color="color-mix(in oklch, var(--foreground) 12%, transparent)" />
         </ReactFlow>
+        {nodeCount === 0 && (
+          <p className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center text-sm text-muted-foreground">
+            Add a Client to start
+          </p>
+        )}
       </div>
       {desktop && (selected || selectedEdge) && (
         <div className="w-[296px] shrink-0 overflow-auto border-l border-border bg-panel p-2">

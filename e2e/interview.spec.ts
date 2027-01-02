@@ -224,7 +224,9 @@ test("tutor and locked interview companions stay distinct across reload", async 
   await expect(page.getByTestId("mode-tutor")).toBeDisabled();
   await page.getByRole("button", { name: "Return to attempt" }).click();
 
+  await page.getByRole("button", { name: "More" }).click();
   await page.getByTestId("abandon-to-tutor").click();
+  await page.getByTestId("confirm-abandon").click();
   await expect(page.getByTestId("session-mode")).toHaveText("tutor");
   await expect(page.getByTestId("node-Message queue")).toBeVisible();
 
@@ -280,6 +282,7 @@ test("clean up arranges a scattered diagram and undo restores it", async ({ page
     if (!client || !worker || !database) return false;
     return client.x < worker.x && worker.x < database.x;
   }).toBe(true);
+  await page.getByTestId("activity-summary").click();
   await expect(page.getByTestId("activity-entry")).toHaveCount(5);
   expect(await flowPosition("Client")).not.toBe(before);
   await page.getByRole("button", { name: "Undo" }).click();
@@ -294,6 +297,7 @@ test("canvas edits write a what-changed note and a temporary node mark", async (
   await page.reload();
   await page.getByTestId("start-document-processing").click();
   await add(page, "worker");
+  await page.getByTestId("activity-summary").click();
   await expect(page.getByTestId("activity-entry")).toContainText("What changed");
   await expect(page.getByTestId("activity-entry")).toContainText("Added Background worker");
   await expect(page.getByTestId("activity-entry")).toContainText("You");

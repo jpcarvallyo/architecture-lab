@@ -5,6 +5,8 @@ import type { InterviewMode } from "../domain/types";
 import { evaluateScenarioTest } from "../grading/evaluate";
 import { getScenario } from "../scenarios/catalog";
 import { useLabStore } from "../store/lab-store";
+import twoWorkers from "../../docs/design/fixtures/document-processing-2-workers.json";
+import type { Architecture } from "../domain/types";
 import { GENERIC_ASSISTANT_REPLY, runOfflineAssistant } from "./assistant";
 
 const MODES: InterviewMode[] = ["guided", "tutor", "interview", "sandbox", "drill"];
@@ -101,7 +103,7 @@ describe("does this design make sense", () => {
   });
 
   it("answers from the latest results with unmet requirements, a cause, and one question", () => {
-    const architecture = architectureWithWorker();
+    const architecture = structuredClone(twoWorkers) as Architecture;
     const test = scenario.publicTests.find((item) => item.id === "dp-peak");
     if (!test) throw new Error("dp-peak");
     const outcome = evaluateScenarioTest(scenario, architecture, test, 42);
@@ -113,12 +115,40 @@ describe("does this design make sense", () => {
       scenario,
       mode: "guided",
       results: [outcome],
+      testedArchitecture: architecture,
     }).reply;
     expect(reply.startsWith("Not met:")).toBe(true);
     expect(reply).toContain(requirement?.text ?? "missing-requirement");
     expect(reply.toLowerCase()).toMatch(/cause|because|bottleneck|missing|queue|worker/);
     expect((reply.match(/\?/g) ?? []).length).toBe(1);
     expect(reply).not.toBe(GENERIC_ASSISTANT_REPLY);
+  });
+
+  it("explains a stale peak result with the worker count from that run", () => {
+    const architecture = structuredClone(twoWorkers) as Architecture;
+    const worker = architecture.nodes.find((node) => node.type === "worker");
+    if (!worker) throw new Error("worker");
+    worker.config.replicas = 4;
+    worker.config.capacityPerReplica = 200;
+    worker.config.maxConcurrency = 800;
+    const test = scenario.publicTests.find((item) => item.id === "dp-peak");
+    if (!test) throw new Error("dp-peak");
+    const outcome = evaluateScenarioTest(scenario, architecture, test, 42);
+    const edited = structuredClone(architecture);
+    const editedWorker = edited.nodes.find((node) => node.type === "worker");
+    if (!editedWorker) throw new Error("worker");
+    editedWorker.config.replicas = 8;
+    const reply = runOfflineAssistant({
+      message: "does this design make sense?",
+      architecture: edited,
+      scenario,
+      mode: "guided",
+      results: [outcome],
+      testedArchitecture: architecture,
+    }).reply;
+    expect(outcome.passed).toBe(false);
+    expect(reply).toContain("It handles 800/s and 900/s arrive.");
+    expect(reply).not.toContain("1600/s");
   });
 
   it("keeps the interview refusal for does this design make sense", () => {

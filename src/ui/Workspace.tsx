@@ -24,6 +24,14 @@ import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
 import { interviewClock, interviewDiagnosisHidden, visibleOutcome } from "./phase3-presentation";
 import { StaleSubmitDialog } from "./StaleSubmitDialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { freshnessFor, permittedEvidenceIds, progressStep, publicTestsReady, selectedOutcome, worstFreshness, type ProgressStep } from "./workspace-evidence";
 
 type MobilePane = "requirements" | "canvas" | "inspector" | "assistant" | "simulation";
@@ -113,6 +121,7 @@ export function Workspace() {
   const previous = store.previousResults.find((result) => result.testId === active?.testId);
   const diagnosisHidden = interviewDiagnosisHidden(store.interviewLocked, store.reviewUnlocked);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [abandonOpen, setAbandonOpen] = useState(false);
   const interviewTime = store.interviewLocked && scenario
     ? interviewClock(store.startedAt, scenario.durationMin, nowMs)
     : null;
@@ -227,12 +236,6 @@ export function Workspace() {
             <li key={item} className={item === step ? `font-medium underline underline-offset-4 ${store.interviewLocked ? "text-background" : "text-foreground"}` : ""}>{item}</li>
           ))}
         </ol>
-        {store.interviewLocked && (
-          <Button size="sm" variant="outline" className="shrink-0 border-background/40 bg-transparent text-background hover:bg-background/10 hover:text-background" data-testid="abandon-to-tutor" aria-label="Abandon and open tutor" onClick={() => void store.abandonToTutor()}>
-            <span className="sm:hidden">Abandon</span>
-            <span className="hidden sm:inline">Abandon and open tutor</span>
-          </Button>
-        )}
         <div className={`${interviewTime ? "" : "ml-auto"} flex shrink-0 items-center gap-0.5 sm:gap-1`}>
           <TooltipProvider>
             <TopBarIconButton label="Undo" interviewLocked={store.interviewLocked} onClick={() => store.undo()}>
@@ -271,6 +274,11 @@ export function Workspace() {
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => store.setView("progress")}>Progress</DropdownMenuItem>
               <DropdownMenuItem onClick={() => { openConceptLibrary(); store.setView("concepts"); }}>Concepts</DropdownMenuItem>
+              {store.interviewLocked && (
+                <DropdownMenuItem data-testid="abandon-to-tutor" onClick={() => setAbandonOpen(true)}>
+                  Abandon and open tutor
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -422,6 +430,27 @@ export function Workspace() {
         onRunThenSubmit={() => { store.runAllPublicTests(); submitNow(); }}
         onSubmitAsIs={submitNow}
       />
+      <Dialog open={abandonOpen} onOpenChange={setAbandonOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Abandon this interview?</DialogTitle>
+            <DialogDescription>The current attempt will close and tutor mode will open.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setAbandonOpen(false)}>Keep interviewing</Button>
+            <Button
+              size="sm"
+              data-testid="confirm-abandon"
+              onClick={() => {
+                setAbandonOpen(false);
+                void store.abandonToTutor();
+              }}
+            >
+              Abandon and open tutor
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

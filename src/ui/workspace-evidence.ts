@@ -114,6 +114,21 @@ function architectureCheck(scenario: Scenario, outcome: TestOutcome, check: Chec
 }
 
 export const SIMULATION_UNAVAILABLE = "The graph could not be simulated.";
+export const NOTHING_TO_TEST = "Nothing to test yet";
+
+export function nothingToSimulate(outcome: TestOutcome): boolean {
+  return !outcome.simulation && (outcome.diagnostics ?? []).some((item) => item.code === "NO_INGRESS");
+}
+
+export function architectureForExplanation(
+  current: Architecture,
+  snapshot: Architecture | undefined,
+  evidenceCurrent: boolean,
+): Architecture | undefined {
+  if (snapshot) return snapshot;
+  if (evidenceCurrent) return current;
+  return undefined;
+}
 
 export function visibleDiagnosticDetail(
   diagnostics: Array<{ message: string }> | undefined,
@@ -147,32 +162,65 @@ function configuredCapacity(architecture: Architecture | undefined, label: strin
   return replicas * perReplica;
 }
 
+const PLAIN_FAILURES: Record<string, string> = {
+  duplicateSideEffects: "The campaign was published twice.",
+  unauthorizedExecutions: "The unauthorized publish ran.",
+  workflowRecovered: "The unfinished publish was not recovered.",
+  blindRetries: "The crash was retried before the outcome was known.",
+  safeResolutions: "The outcome was not reconciled from evidence.",
+  alteredExecutions: "The publish ran after its approved details changed.",
+  reauthorizationEnforced: "Reauthorization was not required.",
+  unknownOutcomesPreserved: "The unknown outcome was not kept unresolved.",
+};
+
+function metricName(actual: string): string | null {
+  const match = actual.match(/^([A-Za-z0-9]+) /);
+  return match?.[1] ?? null;
+}
+
+function plainFailedCheck(check: CheckOutcome): string {
+  const metric = metricName(check.actual);
+  if (metric && PLAIN_FAILURES[metric]) return PLAIN_FAILURES[metric]!;
+  const summary = formatCheckSummary(check);
+  return summary.endsWith(".") ? summary : `${summary}.`;
+}
+
 function failureCause(outcome: TestOutcome, scenario: Scenario, architecture: Architecture | undefined): string {
-  const failed = outcome.checks.find((check) => !check.passed);
-  const limit = failed ? formatCheckSummary(failed) : "A public check failed.";
-  const originLabel = failed?.originLabel ?? null;
+  const failed = outcome.checks.filter((check) => !check.passed);
+  const originLabel = failed.find((check) => check.originLabel)?.originLabel ?? null;
   const sample = originLabel ? outcome.simulation?.nodes.find((node) => node.label === originLabel) : undefined;
-  const waiting = Boolean(sample && sample.queueDepth > 0);
   const capacity = originLabel ? configuredCapacity(architecture, originLabel) : null;
   const arrival = arrivalRate(outcome, scenario);
+  const belowArrivals = capacity !== null && arrival > capacity;
+  const waiting = Boolean(sample && sample.queueDepth > 0);
+  const overCapacity = sample?.health === "saturated";
+  const down = sample?.health === "unavailable";
+  const nameOrigin = Boolean(originLabel && (overCapacity || down || (waiting && belowArrivals)));
   const sentences: string[] = [];
-  if (originLabel && capacity !== null && arrival > capacity) {
+  if (nameOrigin && originLabel && belowArrivals && capacity !== null) {
     sentences.push(`${originLabel} can't keep up. It handles ${capacity}/s and ${arrival}/s arrive.`);
-  } else if (originLabel) {
-    sentences.push(`${originLabel} is where this failure starts.`);
+  } else if (nameOrigin && originLabel && overCapacity) {
+    sentences.push(`${originLabel} is over capacity.`);
+  } else if (nameOrigin && originLabel && down) {
+    sentences.push(`${originLabel} is down.`);
   }
-  if (waiting && originLabel) sentences.push(`Work is waiting at ${originLabel}.`);
+  if (nameOrigin && waiting && originLabel) sentences.push(`Work is waiting at ${originLabel}.`);
   const observed = outcome.simulation?.nodes.filter((node) => node.health === "saturated" || node.health === "unavailable") ?? [];
   for (const node of observed) {
     if (node.label === originLabel) continue;
     sentences.push(`${node.label} is ${node.health === "saturated" ? "over capacity" : "down"}.`);
   }
+  if (sentences.length === 0) return failed.map(plainFailedCheck).join(" ");
+  const limit = failed[0] ? formatCheckSummary(failed[0]) : "A public check failed.";
   sentences.push(limit.endsWith(".") ? limit : `${limit}.`);
   return sentences.join(" ");
 }
 
 export function describeOutcome(outcome: TestOutcome, scenario: Scenario, hideDiagnosis = false, architecture?: Architecture): OutcomeDescription {
   const heading = outcome.passed ? `${outcome.name} holds` : `${outcome.name} fails`;
+  if (nothingToSimulate(outcome)) {
+    return { heading: NOTHING_TO_TEST, body: NOTHING_TO_TEST };
+  }
   if (!outcome.simulation) {
     return { heading, body: visibleDiagnosticDetail(outcome.diagnostics, hideDiagnosis) };
   }
@@ -225,11 +273,14 @@ export function requirementVerdict(input: {
   }
 
   const publicIds = new Set(input.publicTests.map((test) => test.id));
-  const relevant = input.results.filter((result) => publicIds.has(result.testId) && result.visibility === "public");
+  const relevant = input.results.filter((result) => publicIds.has(result.testId) && result.visibility === "public" && !nothingToSimulate(result));
   const ran = covering.filter((test) => relevant.some((result) => result.testId === test.id));
-  const failing = relevant.flatMap((result) => result.checks
-    .filter((check) => check.requirementId === input.requirementId && !check.passed)
-    .map((check) => ({ check, result })));
+  const failing = relevant.flatMap((result) => {
+    if (nothingToSimulate(result)) return [];
+    return result.checks
+      .filter((check) => check.requirementId === input.requirementId && !check.passed)
+      .map((check) => ({ check, result }));
+  });
 
   let text: string;
   let tone: VerdictTone;

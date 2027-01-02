@@ -16,6 +16,7 @@ const FIXTURES = {
 } as Record<string, Architecture>;
 import {
   chartSeries,
+  architectureForExplanation,
   describeOutcome,
   evidenceFreshness,
   evidenceIdentity,
@@ -337,6 +338,69 @@ describe("describeOutcome", () => {
     expect(described.body).not.toMatch(/Engine origin/);
     const hidden = describeOutcome(outcome, scenario, true, architecture);
     expect(hidden.body).not.toMatch(/can't keep up|Engine origin|Work is waiting/);
+  });
+
+  it("keeps the tested worker capacity after the design is edited", () => {
+    const architecture = structuredClone(fixture("document-processing-2-workers"));
+    const worker = architecture.nodes.find((node) => node.type === "worker");
+    if (!worker) throw new Error("worker");
+    worker.config.replicas = 4;
+    worker.config.capacityPerReplica = 200;
+    worker.config.maxConcurrency = 800;
+    const { scenario, outcome } = publicOutcome("document-processing", architecture, "dp-peak");
+    const edited = structuredClone(architecture);
+    const editedWorker = edited.nodes.find((node) => node.type === "worker");
+    if (!editedWorker) throw new Error("worker");
+    editedWorker.config.replicas = 8;
+    const described = describeOutcome(outcome, scenario, false, architectureForExplanation(edited, architecture, false));
+    expect(outcome.passed).toBe(false);
+    expect(described.body).toContain("It handles 800/s and 900/s arrive.");
+    expect(described.body).not.toContain("1600/s");
+    expect(describeOutcome(outcome, scenario, false, architectureForExplanation(edited, undefined, false)).body).not.toMatch(/handles \d+\/s/);
+    const eight = publicOutcome("document-processing", edited, "dp-peak");
+    expect(eight.outcome.passed).toBe(true);
+  });
+
+  it("does not blame a healthy LLM provider on campaign failures cg-f1 through cg-f6", () => {
+    const campaign = getScenario("campaign-generation");
+    if (!campaign) throw new Error("campaign-generation");
+    const architecture = emptyArchitecture();
+    const client = { ...createNode("client", { x: 0, y: 0 }), id: "client" };
+    const harness = { ...createNode("agent-harness", { x: 200, y: 0 }), id: "harness" };
+    const llm = { ...createNode("llm-provider", { x: 400, y: 0 }), id: "llm" };
+    const tools = { ...createNode("tool-execution", { x: 600, y: 0 }), id: "tools" };
+    architecture.nodes.push(client, harness, llm, tools);
+    architecture.edges.push(
+      { id: "e1", source: "client", target: "harness", kind: "sync", label: "", boundary: "none" },
+      { id: "e2", source: "harness", target: "llm", kind: "sync", label: "", boundary: "none" },
+      { id: "e3", source: "llm", target: "tools", kind: "sync", label: "", boundary: "none" },
+    );
+    for (const testId of ["cg-f1", "cg-f2", "cg-f3", "cg-f4", "cg-f5", "cg-f6"]) {
+      const { outcome } = publicOutcome("campaign-generation", architecture, testId);
+      const llmSample = outcome.simulation?.nodes.find((node) => node.label === "LLM provider");
+      const described = describeOutcome(outcome, campaign, false, architecture);
+      expect(outcome.passed, testId).toBe(false);
+      expect(llmSample?.health, testId).toBe("healthy");
+      expect(llmSample?.queueDepth, testId).toBe(0);
+      expect(described.body, testId).not.toMatch(/LLM provider|where this failure starts/);
+      expect(described.body, testId).not.toMatch(/is where this failure/);
+    }
+    const duplicate = describeOutcome(publicOutcome("campaign-generation", architecture, "cg-f3").outcome, campaign, false, architecture);
+    expect(duplicate.body).toBe("The campaign was published twice.");
+  });
+
+  it("leaves an empty run ungraded in the requirement list", () => {
+    const scenario = getScenario("document-processing");
+    if (!scenario) throw new Error("document-processing");
+    const outcome = publicOutcome("document-processing", emptyArchitecture(), "dp-peak").outcome;
+    expect(outcome.simulation).toBeNull();
+    expect(describeOutcome(outcome, scenario).heading).toBe("Nothing to test yet");
+    expect(requirementVerdict({
+      requirementId: "dp-peak",
+      publicTests: scenario.publicTests,
+      results: [outcome],
+      freshnessByTest: { "dp-peak": "current" },
+    })).toMatchObject({ text: "Not tested yet", tone: "neutral" });
   });
 
   it("keeps a 2501 ms failure distinguishable in the outcome summary", () => {

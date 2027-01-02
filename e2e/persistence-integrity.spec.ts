@@ -77,6 +77,7 @@ test("a held attempt keeps its architecture and activity after another attempt o
   await page.getByTestId("start-document-processing").click();
   await expect(page.getByTestId("node-Background worker")).toBeVisible();
   await expect(page.getByTestId("node-Redis cache")).toBeVisible();
+  await page.getByTestId("activity-summary").click();
   await expect(page.getByTestId("activity-entry").filter({ hasText: "Added Background worker" })).toHaveCount(1);
   await expect(page.getByTestId("activity-entry").filter({ hasText: "Added Redis cache" })).toHaveCount(1);
 });
@@ -91,7 +92,9 @@ test("abandoning a held interview leaves the original attempt abandoned", async 
   const control = await persistenceControl(page);
   await control.hold(original.id);
   await addComponent(page, "client");
+  await page.getByRole("button", { name: "More" }).click();
   await page.getByTestId("abandon-to-tutor").click();
+  await page.getByTestId("confirm-abandon").click();
   await control.release();
   await expect(page.getByTestId("session-mode")).toHaveText("tutor");
   await expect.poll(async () => {
@@ -139,7 +142,9 @@ test("abandoning while a companion reply is pending keeps the interview abandone
   await page.getByTestId("assistant-input").fill("Describe the current graph");
   await page.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => started).toBe(1);
+  await page.getByRole("button", { name: "More" }).click();
   await page.getByTestId("abandon-to-tutor").click();
+  await page.getByTestId("confirm-abandon").click();
   release?.();
   await control.release();
   await expect(page.getByTestId("session-mode")).toHaveText("tutor");
