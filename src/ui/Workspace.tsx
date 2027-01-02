@@ -18,7 +18,7 @@ import { CompanionPanel } from "./CompanionPanel";
 import { EvidenceDock } from "./EvidenceDock";
 import { InspectorPanel } from "./InspectorPanel";
 import { LogoMark } from "./Logo";
-import { clampLayout, DEFAULT_LAYOUT, layoutForInspector, loadLayout, saveLayout, type PaneLayout } from "./pane-layout";
+import { clampLayout, DEFAULT_LAYOUT, defaultEvidenceHeight, evidenceHeightLimits, layoutForInspector, loadLayout, minCanvasHeight, saveLayout, sidePaneMax, type PaneLayout } from "./pane-layout";
 import { RequirementsBrief } from "./RequirementsBrief";
 import { ResizeHandle } from "./ResizeHandle";
 import { SectionFrame } from "./SectionFrame";
@@ -165,10 +165,20 @@ export function Workspace() {
     else submitNow();
   };
   const shownLayout = desktop && (selected || selectedEdge) ? layoutForInspector(layout, window.innerWidth) : layout;
+  const sideMax = typeof window === "undefined" ? 560 : sidePaneMax(window.innerWidth);
+  const bottomLimits = typeof window === "undefined" ? { min: 160, max: 558 } : evidenceHeightLimits(window.innerHeight);
 
   useEffect(() => {
     saveLayout(layout);
   }, [layout]);
+
+  useEffect(() => {
+    const fitLayout = () => {
+      setLayout((current) => clampLayout(current, { width: window.innerWidth, height: window.innerHeight }));
+    };
+    window.addEventListener("resize", fitLayout);
+    return () => window.removeEventListener("resize", fitLayout);
+  }, []);
 
   useEffect(() => {
     void modelCompanionAvailable().then(setModelConfigured);
@@ -319,7 +329,11 @@ export function Workspace() {
               orientation="vertical"
               label="Resize the left panels"
               testId="resize-left"
+              valueNow={shownLayout.left}
+              valueMin={200}
+              valueMax={sideMax}
               onDrag={(delta) => updateLayout({ left: dragOrigin.current.left + delta })}
+              onNudge={(delta) => updateLayout({ left: layout.left + delta })}
               onReset={() => updateLayout({ left: DEFAULT_LAYOUT.left })}
             />
           </div>
@@ -328,6 +342,7 @@ export function Workspace() {
           <section
             data-testid="canvas-section"
             className={`min-h-0 min-w-0 flex-1 flex-col ${mobilePane === "canvas" ? "flex" : "hidden lg:flex"}`}
+            style={desktop ? { minHeight: minCanvasHeight(window.innerHeight) } : undefined}
           >
             <CanvasPanel />
           </section>
@@ -337,13 +352,17 @@ export function Workspace() {
                 orientation="horizontal"
                 label="Resize the lower panels"
                 testId="resize-bottom"
+                valueNow={layout.bottom}
+                valueMin={bottomLimits.min}
+                valueMax={bottomLimits.max}
                 onDrag={(delta) => updateLayout({ bottom: dragOrigin.current.bottom - delta })}
-                onReset={() => updateLayout({ bottom: DEFAULT_LAYOUT.bottom })}
+                onNudge={(delta) => updateLayout({ bottom: layout.bottom - delta })}
+                onReset={() => updateLayout({ bottom: defaultEvidenceHeight(window.innerHeight) })}
               />
             </div>
           )}
           <div
-            className={`min-h-0 flex-1 ${mobilePane === "simulation" ? "flex" : "hidden lg:flex"}`}
+            className={`min-h-0 ${desktop && !collapsed.simulation ? "shrink-0" : "flex-1"} ${mobilePane === "simulation" ? "flex" : "hidden lg:flex"}`}
             style={{ height: desktop && !collapsed.simulation ? layout.bottom : undefined }}
           >
             <SectionFrame
@@ -388,7 +407,11 @@ export function Workspace() {
               orientation="vertical"
               label="Resize the companion"
               testId="resize-companion"
+              valueNow={shownLayout.right}
+              valueMin={240}
+              valueMax={sideMax}
               onDrag={(delta) => updateLayout({ right: dragOrigin.current.right - delta })}
+              onNudge={(delta) => updateLayout({ right: layout.right - delta })}
               onReset={() => updateLayout({ right: DEFAULT_LAYOUT.right })}
             />
           </div>
